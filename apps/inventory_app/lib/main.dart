@@ -16,8 +16,8 @@ class InventoryApp extends ConsumerWidget {
     return MaterialApp.router(
       title: 'Inventory',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(colorSchemeSeed: Colors.indigo),
-      darkTheme: ThemeData(colorSchemeSeed: Colors.indigo, brightness: Brightness.dark),
+      theme: AppTheme.light,
+      darkTheme: AppTheme.dark,
       builder: demoBanner,
       routerConfig: ref.watch(routerProvider),
     );

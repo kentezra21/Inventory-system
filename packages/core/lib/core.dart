@@ -19,4 +19,6 @@ export 'src/models/auth_session.dart';
 export 'src/models/product.dart';
 export 'src/models/user.dart';
 export 'src/money.dart';
+export 'src/ui/app_theme.dart';
 export 'src/ui/login_page.dart';
+export 'src/ui/widgets.dart';

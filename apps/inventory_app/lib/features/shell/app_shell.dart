@@ -3,14 +3,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../ui/format.dart';
+
 class _Dest {
-  const _Dest(this.path, this.label, this.icon);
+  const _Dest(this.path, this.label, this.icon, this.selectedIcon);
   final String path;
   final String label;
   final IconData icon;
+  final IconData selectedIcon;
 }
 
-/// Responsive navigation: a side rail on PC/tablet, a bottom bar on phones.
+/// Responsive navigation: a sidebar on PC/tablet, a top bar plus bottom
+/// navigation on phones.
 class AppShell extends ConsumerWidget {
   const AppShell({super.key, required this.location, required this.child});
 
@@ -19,58 +23,243 @@ class AppShell extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final session = ref.watch(authControllerProvider).value;
-    final role = session?.user.role;
+    final user = ref.watch(authControllerProvider).value?.user;
     final dests = [
-      if (role?.canViewDashboard ?? false) const _Dest('/dashboard', 'Dashboard', Icons.insights_outlined),
-      const _Dest('/scan', 'Scan', Icons.qr_code_scanner),
+      if (user?.role.canViewDashboard ?? false)
+        const _Dest('/dashboard', 'Dashboard', Icons.space_dashboard_outlined, Icons.space_dashboard),
+      const _Dest('/products', 'Products', Icons.inventory_2_outlined, Icons.inventory_2),
+      const _Dest('/scan', 'Scan', Icons.qr_code_scanner_outlined, Icons.qr_code_scanner),
     ];
     final index = dests.indexWhere((d) => location.startsWith(d.path)).clamp(0, dests.length - 1);
     void go(int i) => context.go(dests[i].path);
+    void logout() => ref.read(authControllerProvider.notifier).logout();
 
-    final logout = IconButton(
-      tooltip: 'Sign out',
-      icon: const Icon(Icons.logout),
-      onPressed: () => ref.read(authControllerProvider.notifier).logout(),
-    );
-    final appBar = AppBar(
-      title: Text(dests[index].label),
-      actions: [
-        if (session != null)
-          Center(child: Text('${session.user.name} · ${session.user.role.name}')),
-        logout,
-      ],
-    );
-
-    final wide = MediaQuery.sizeOf(context).width >= 720;
-    if (dests.length < 2) return Scaffold(appBar: appBar, body: child);
-    if (wide) {
+    if (MediaQuery.sizeOf(context).width >= 900) {
       return Scaffold(
-        appBar: appBar,
         body: Row(
           children: [
-            NavigationRail(
-              selectedIndex: index,
-              onDestinationSelected: go,
-              labelType: NavigationRailLabelType.all,
-              destinations: [
-                for (final d in dests) NavigationRailDestination(icon: Icon(d.icon), label: Text(d.label)),
-              ],
-            ),
-            const VerticalDivider(width: 1),
+            _Sidebar(dests: dests, index: index, onSelect: go, user: user, onLogout: logout),
             Expanded(child: child),
           ],
         ),
       );
     }
     return Scaffold(
-      appBar: appBar,
-      body: child,
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: index,
-        onDestinationSelected: go,
-        destinations: [for (final d in dests) NavigationDestination(icon: Icon(d.icon), label: d.label)],
+      appBar: AppBar(
+        titleSpacing: 16,
+        title: const Row(children: [AppLogo(size: 28), SizedBox(width: 10), Text('Inventory')]),
+        actions: [
+          if (user != null) _UserMenu(user: user, onLogout: logout),
+          const SizedBox(width: 8),
+        ],
+        bottom: const PreferredSize(preferredSize: Size.fromHeight(1), child: Divider()),
       ),
+      body: child,
+      bottomNavigationBar: DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border(top: BorderSide(color: Theme.of(context).dividerTheme.color!)),
+        ),
+        child: NavigationBar(
+          selectedIndex: index,
+          onDestinationSelected: go,
+          destinations: [
+            for (final d in dests)
+              NavigationDestination(icon: Icon(d.icon), selectedIcon: Icon(d.selectedIcon), label: d.label),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Sidebar extends StatelessWidget {
+  const _Sidebar({
+    required this.dests,
+    required this.index,
+    required this.onSelect,
+    required this.user,
+    required this.onLogout,
+  });
+
+  final List<_Dest> dests;
+  final int index;
+  final ValueChanged<int> onSelect;
+  final User? user;
+  final VoidCallback onLogout;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Container(
+      width: 248,
+      decoration: BoxDecoration(
+        color: scheme.surface,
+        border: Border(right: BorderSide(color: scheme.outlineVariant)),
+      ),
+      child: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 4, 4, 24),
+                child: Row(
+                  children: [
+                    const AppLogo(size: 32),
+                    const SizedBox(width: 10),
+                    Text('Inventory', style: theme.textTheme.titleMedium),
+                  ],
+                ),
+              ),
+              const Padding(padding: EdgeInsets.fromLTRB(10, 0, 0, 8), child: SectionLabel('Menu')),
+              for (final (i, d) in dests.indexed) _NavItem(dest: d, selected: i == index, onTap: () => onSelect(i)),
+              const Spacer(),
+              if (user != null) _UserCard(user: user!, onLogout: onLogout),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _NavItem extends StatelessWidget {
+  const _NavItem({required this.dest, required this.selected, required this.onTap});
+
+  final _Dest dest;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final fg = selected ? scheme.onPrimaryContainer : scheme.onSurfaceVariant;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 2),
+      child: Material(
+        color: selected ? scheme.primaryContainer : Colors.transparent,
+        borderRadius: BorderRadius.circular(8),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+            child: Row(
+              children: [
+                Icon(selected ? dest.selectedIcon : dest.icon, size: 20, color: fg),
+                const SizedBox(width: 12),
+                Text(
+                  dest.label,
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    color: selected ? scheme.onPrimaryContainer : scheme.onSurface,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Avatar extends StatelessWidget {
+  const _Avatar({required this.name, this.size = 34});
+
+  final String name;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return CircleAvatar(
+      radius: size / 2,
+      backgroundColor: scheme.primaryContainer,
+      child: Text(
+        initials(name),
+        style: TextStyle(fontSize: size * 0.36, fontWeight: FontWeight.w600, color: scheme.onPrimaryContainer),
+      ),
+    );
+  }
+}
+
+class _UserCard extends StatelessWidget {
+  const _UserCard({required this.user, required this.onLogout});
+
+  final User user;
+  final VoidCallback onLogout;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.fromLTRB(10, 10, 4, 10),
+      decoration: BoxDecoration(
+        border: Border.all(color: theme.colorScheme.outlineVariant),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        children: [
+          _Avatar(name: user.name),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(user.name, style: theme.textTheme.labelLarge, overflow: TextOverflow.ellipsis),
+                Text(
+                  user.role.label,
+                  style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: 'Sign out',
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.logout, size: 18),
+            onPressed: onLogout,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _UserMenu extends StatelessWidget {
+  const _UserMenu({required this.user, required this.onLogout});
+
+  final User user;
+  final VoidCallback onLogout;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return PopupMenuButton<void>(
+      tooltip: 'Account',
+      position: PopupMenuPosition.under,
+      itemBuilder: (_) => [
+        PopupMenuItem(
+          enabled: false,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(user.name, style: theme.textTheme.labelLarge),
+              Text(user.role.label, style: theme.textTheme.bodySmall),
+            ],
+          ),
+        ),
+        const PopupMenuDivider(),
+        PopupMenuItem(
+          onTap: onLogout,
+          child: const Row(children: [Icon(Icons.logout, size: 18), SizedBox(width: 12), Text('Sign out')]),
+        ),
+      ],
+      child: _Avatar(name: user.name, size: 32),
     );
   }
 }

@@ -17,12 +17,14 @@ class BarcodeInput extends StatefulWidget {
     this.child,
     this.enabled = true,
     this.hintText = 'Scan or type a barcode',
+    this.padding = const EdgeInsets.all(12),
   });
 
   final ValueChanged<String> onBarcode;
   final Widget? child;
   final bool enabled;
   final String hintText;
+  final EdgeInsetsGeometry padding;
 
   @override
   State<BarcodeInput> createState() => _BarcodeInputState();
@@ -59,7 +61,7 @@ class _BarcodeInputState extends State<BarcodeInput> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.all(12),
+            padding: widget.padding,
             child: TextField(
               controller: _controller,
               focusNode: _focus,
@@ -72,7 +74,6 @@ class _BarcodeInputState extends State<BarcodeInput> {
               decoration: InputDecoration(
                 hintText: widget.hintText,
                 prefixIcon: const Icon(Icons.qr_code_scanner),
-                border: const OutlineInputBorder(),
                 suffixIcon: cameraScanSupported
                     ? IconButton(
                         tooltip: 'Scan with camera',

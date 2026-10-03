@@ -1,0 +1,388 @@
+import 'package:core/core.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../ui/format.dart';
+
+/// Creates a product (optionally pre-filled with a scanned [barcode]) or edits
+/// an existing [product]. Pops with the saved [Product].
+class ProductFormPage extends ConsumerStatefulWidget {
+  const ProductFormPage({super.key, this.barcode, this.product});
+
+  final String? barcode;
+  final Product? product;
+
+  @override
+  ConsumerState<ProductFormPage> createState() => _ProductFormPageState();
+}
+
+class _ProductFormPageState extends ConsumerState<ProductFormPage> {
+  final _formKey = GlobalKey<FormState>();
+  late final Product? _p = widget.product;
+  late final _sku = TextEditingController(text: _p?.sku);
+  late final _name = TextEditingController(text: _p?.name);
+  late final _description = TextEditingController(text: _p?.description);
+  late final _price = TextEditingController(text: _p == null ? '' : formatCents(_p.priceCents));
+  late final _cost = TextEditingController(text: _p == null ? '' : formatCents(_p.costCents));
+  late final _tax = TextEditingController(text: _p == null ? '0' : (_p.taxRateBp / 100).toString());
+  late final _barcode = TextEditingController(text: widget.barcode ?? '');
+  late bool _trackStock = _p?.trackStock ?? true;
+  late bool _active = _p?.active ?? true;
+  bool _busy = false;
+  String? _error;
+
+  bool get _editing => _p != null;
+
+  @override
+  void initState() {
+    super.initState();
+    // Keep the margin preview live.
+    _price.addListener(_refresh);
+    _cost.addListener(_refresh);
+  }
+
+  void _refresh() => setState(() {});
+
+  @override
+  void dispose() {
+    for (final c in [_sku, _name, _description, _price, _cost, _tax, _barcode]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (!_formKey.currentState!.validate()) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final api = ref.read(productsApiProvider);
+    final price = parseCents(_price.text)!;
+    final cost = parseCents(_cost.text) ?? 0;
+    final tax = (double.parse(_tax.text.trim()) * 100).round();
+    try {
+      final Product saved;
+      if (_p case final p?) {
+        final changes = <String, dynamic>{
+          if (_sku.text.trim() != p.sku) 'sku': _sku.text.trim(),
+          if (_name.text.trim() != p.name) 'name': _name.text.trim(),
+          if (_description.text.trim() != p.description) 'description': _description.text.trim(),
+          if (price != p.priceCents) 'price_cents': price,
+          if (cost != p.costCents) 'cost_cents': cost,
+          if (tax != p.taxRateBp) 'tax_rate_bp': tax,
+          if (_trackStock != p.trackStock) 'track_stock': _trackStock,
+          if (_active != p.active) 'active': _active,
+        };
+        saved = changes.isEmpty ? p : await api.update(p.id, changes);
+      } else {
+        final barcode = normalizeBarcode(_barcode.text);
+        saved = await api.create(
+          ProductDraft(
+            sku: _sku.text.trim(),
+            name: _name.text.trim(),
+            description: _description.text.trim(),
+            priceCents: price,
+            costCents: cost,
+            taxRateBp: tax,
+            trackStock: _trackStock,
+            barcodes: [?barcode],
+          ),
+        );
+      }
+      if (mounted) Navigator.of(context).pop(saved);
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  String? _required(String? v) => (v == null || v.trim().isEmpty) ? 'Required' : null;
+
+  String? _money(String? v, {bool required = false}) {
+    if (v == null || v.trim().isEmpty) return required ? 'Required' : null;
+    return parseCents(v) == null ? 'Enter an amount like 12.50' : null;
+  }
+
+  String? _taxRate(String? v) {
+    final n = double.tryParse(v?.trim() ?? '');
+    return (n == null || n < 0 || n > 100) ? 'Enter a percentage 0–100' : null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final wide = MediaQuery.sizeOf(context).width >= 600;
+    const gap = SizedBox(height: 16);
+
+    Widget pair(Widget a, Widget b) => wide
+        ? Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: a),
+              const SizedBox(width: 12),
+              Expanded(child: b),
+            ],
+          )
+        : Column(children: [a, gap, b]);
+
+    final price = parseCents(_price.text);
+    final cost = parseCents(_cost.text) ?? 0;
+    final margin = (price == null || price == 0) ? null : (price - cost) / price;
+
+    final cancel = OutlinedButton(
+      onPressed: _busy ? null : () => Navigator.of(context).pop(),
+      child: const Text('Cancel'),
+    );
+    final save = FilledButton(
+      onPressed: _busy ? null : _save,
+      child: _busy
+          ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2))
+          : Text(_editing ? 'Save changes' : 'Create product'),
+    );
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(_editing ? 'Edit product' : 'New product'),
+        bottom: const PreferredSize(preferredSize: Size.fromHeight(1), child: Divider()),
+      ),
+      bottomNavigationBar: SafeArea(
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+          decoration: BoxDecoration(
+            color: theme.colorScheme.surface,
+            border: Border(top: BorderSide(color: theme.colorScheme.outlineVariant)),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (_error != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Row(
+                    children: [
+                      Icon(Icons.error_outline, size: 18, color: theme.colorScheme.error),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
+                      ),
+                    ],
+                  ),
+                ),
+              Row(
+                children: wide
+                    ? [const Spacer(), cancel, const SizedBox(width: 8), save]
+                    : [Expanded(child: cancel), const SizedBox(width: 8), Expanded(flex: 2, child: save)],
+              ),
+            ],
+          ),
+        ),
+      ),
+      body: Form(
+        key: _formKey,
+        child: PageBody(
+          maxWidth: 720,
+          children: [
+            _Section(
+              title: 'Basics',
+              subtitle: 'How the product appears in the catalog and on receipts.',
+              children: [
+                TextFormField(
+                  controller: _name,
+                  autofocus: !_editing,
+                  textCapitalization: TextCapitalization.words,
+                  decoration: const InputDecoration(labelText: 'Name', hintText: 'e.g. Fresh Milk 500ml'),
+                  validator: _required,
+                ),
+                gap,
+                TextFormField(
+                  controller: _sku,
+                  textCapitalization: TextCapitalization.characters,
+                  decoration: const InputDecoration(labelText: 'SKU', hintText: 'e.g. MILK-500'),
+                  validator: _required,
+                ),
+                gap,
+                TextFormField(
+                  controller: _description,
+                  minLines: 2,
+                  maxLines: 4,
+                  decoration: const InputDecoration(labelText: 'Description (optional)', alignLabelWithHint: true),
+                ),
+              ],
+            ),
+            gap,
+            _Section(
+              title: 'Pricing',
+              subtitle: 'Amounts in your local currency.',
+              children: [
+                pair(
+                  TextFormField(
+                    controller: _price,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(labelText: 'Selling price', hintText: '0.00'),
+                    validator: (v) => _money(v, required: true),
+                  ),
+                  TextFormField(
+                    controller: _cost,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(labelText: 'Unit cost', hintText: '0.00'),
+                    validator: _money,
+                  ),
+                ),
+                gap,
+                pair(
+                  TextFormField(
+                    controller: _tax,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(labelText: 'Tax rate', suffixText: '%'),
+                    validator: _taxRate,
+                  ),
+                  _MarginPreview(margin: margin, profitCents: price == null ? null : price - cost),
+                ),
+              ],
+            ),
+            gap,
+            if (!_editing) ...[
+              _Section(
+                title: 'Barcode',
+                subtitle: 'Scan it now, or add more codes later from the product page.',
+                children: [
+                  TextFormField(
+                    controller: _barcode,
+                    decoration: const InputDecoration(
+                      labelText: 'Barcode (optional)',
+                      prefixIcon: Icon(Icons.qr_code_2, size: 20),
+                    ),
+                  ),
+                ],
+              ),
+              gap,
+            ],
+            _Section(
+              title: 'Settings',
+              children: [
+                _Toggle(
+                  title: 'Track stock',
+                  subtitle: 'Count units in and out for this product.',
+                  value: _trackStock,
+                  onChanged: (v) => setState(() => _trackStock = v),
+                ),
+                if (_editing) ...[
+                  const Divider(),
+                  _Toggle(
+                    title: 'Active',
+                    subtitle: 'Inactive products can’t be sold at the till.',
+                    value: _active,
+                    onChanged: (v) => setState(() => _active = v),
+                  ),
+                ],
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Section extends StatelessWidget {
+  const _Section({required this.title, this.subtitle, required this.children});
+
+  final String title;
+  final String? subtitle;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(title, style: theme.textTheme.titleMedium),
+            if (subtitle != null) ...[
+              const SizedBox(height: 2),
+              Text(subtitle!, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+            ],
+            const SizedBox(height: 20),
+            ...children,
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MarginPreview extends StatelessWidget {
+  const _MarginPreview({required this.margin, required this.profitCents});
+
+  final double? margin;
+  final int? profitCents;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final negative = (margin ?? 0) < 0;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: negative ? scheme.errorContainer : scheme.primaryContainer,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            negative ? Icons.trending_down : Icons.trending_up,
+            size: 20,
+            color: negative ? scheme.onErrorContainer : scheme.onPrimaryContainer,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Margin ${percent(margin)}',
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    color: negative ? scheme.onErrorContainer : scheme.onPrimaryContainer,
+                  ),
+                ),
+                Text(
+                  profitCents == null ? 'Enter a price' : '${formatCents(profitCents!)} profit per unit',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: negative ? scheme.onErrorContainer : scheme.onPrimaryContainer,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Toggle extends StatelessWidget {
+  const _Toggle({required this.title, required this.subtitle, required this.value, required this.onChanged});
+
+  final String title;
+  final String subtitle;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return SwitchListTile(
+      contentPadding: EdgeInsets.zero,
+      title: Text(title, style: Theme.of(context).textTheme.titleSmall),
+      subtitle: Text(subtitle),
+      value: value,
+      onChanged: onChanged,
+    );
+  }
+}

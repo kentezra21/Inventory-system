@@ -4,7 +4,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'features/dashboard/dashboard_page.dart';
-import 'features/products/create_product_page.dart';
+import 'features/products/product_detail_page.dart';
+import 'features/products/product_form_page.dart';
+import 'features/products/products_page.dart';
 import 'features/scan/scan_page.dart';
 import 'features/shell/app_shell.dart';
 
@@ -28,19 +30,49 @@ final routerProvider = Provider<GoRouter>((ref) {
       return null;
     },
     routes: [
-      GoRoute(path: '/splash', builder: (_, _) => const Scaffold(body: Center(child: CircularProgressIndicator()))),
-      GoRoute(path: '/login', builder: (_, _) => const LoginPage(appName: 'Inventory')),
+      GoRoute(
+        path: '/splash',
+        builder: (_, _) => const Scaffold(body: Center(child: CircularProgressIndicator())),
+      ),
+      GoRoute(
+        path: '/login',
+        builder: (_, _) => const LoginPage(
+          appName: 'Inventory',
+          tagline: 'Know exactly what’s on your shelves.',
+          highlights: [
+            (Icons.qr_code_scanner, 'Scan barcodes with a scanner or camera'),
+            (Icons.inventory_2_outlined, 'Keep your catalog and prices tidy'),
+            (Icons.insights_outlined, 'Watch sales as they happen'),
+          ],
+        ),
+      ),
       GoRoute(path: '/', redirect: (_, _) => homeFor(auth.value.value?.user.role)),
+      // Full-screen forms; listed before the shell so `new` isn't taken as an id.
+      GoRoute(
+        path: '/products/new',
+        builder: (_, state) => ProductFormPage(barcode: state.uri.queryParameters['barcode']),
+      ),
+      GoRoute(
+        path: '/products/:id/edit',
+        redirect: (_, state) => state.extra is Product ? null : '/products/${state.pathParameters['id']}',
+        builder: (_, state) => ProductFormPage(product: state.extra! as Product),
+      ),
       ShellRoute(
         builder: (context, state, child) => AppShell(location: state.matchedLocation, child: child),
         routes: [
           GoRoute(path: '/dashboard', builder: (_, _) => const DashboardPage()),
+          GoRoute(
+            path: '/products',
+            builder: (_, _) => const ProductsPage(),
+            routes: [
+              GoRoute(
+                path: ':id',
+                builder: (_, state) => ProductDetailPage(id: state.pathParameters['id']!),
+              ),
+            ],
+          ),
           GoRoute(path: '/scan', builder: (_, _) => const ScanPage()),
         ],
-      ),
-      GoRoute(
-        path: '/products/new',
-        builder: (_, state) => CreateProductPage(barcode: state.uri.queryParameters['barcode']),
       ),
     ],
   );
