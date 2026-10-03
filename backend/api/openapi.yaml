@@ -1,0 +1,288 @@
+openapi: 3.1.0
+info:
+  title: Inventory System API
+  version: 0.1.0
+  description: |
+    Backend for the Inventory app, the POS app and the manager/owner dashboard.
+
+    * All `/api/v1` endpoints except login/refresh need `Authorization: Bearer <access_token>`.
+    * Money is integer minor units (`*_cents`). Tax rates are basis points (`1600` = 16%).
+    * Errors are returned as `{"error": {"code": "...", "message": "..."}}`.
+servers:
+  - url: http://localhost:8080
+security:
+  - bearerAuth: []
+
+paths:
+  /healthz:
+    get:
+      summary: Liveness and database check
+      security: []
+      responses:
+        "200": { description: OK }
+        "503": { description: Database unavailable }
+
+  /api/v1/auth/login:
+    post:
+      summary: Log in with email and password
+      tags: [auth]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+      responses:
+        "200":
+          description: Tokens issued
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TokenResponse" }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /api/v1/auth/refresh:
+    post:
+      summary: Exchange a refresh token for a new token pair (refresh tokens are single-use)
+      tags: [auth]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token: { type: string }
+      responses:
+        "200":
+          description: Tokens issued
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TokenResponse" }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /api/v1/me:
+    get:
+      summary: Current user
+      tags: [auth]
+      responses:
+        "200":
+          description: The signed-in user
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+
+  /api/v1/products:
+    get:
+      summary: List or search products
+      tags: [products]
+      parameters:
+        - { name: q, in: query, schema: { type: string }, description: "Matches name (contains), exact SKU or exact barcode" }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+      responses:
+        "200":
+          description: Products
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Product" }
+    post:
+      summary: Create a product (owner, admin, manager, stock_clerk)
+      tags: [products]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProductCreate" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Product" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /api/v1/products/by-barcode/{code}:
+    get:
+      summary: Resolve a scanned barcode to its product
+      description: Used by both the Inventory and POS apps. Returns 404 when the barcode is unknown.
+      tags: [products]
+      parameters:
+        - { name: code, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Product
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Product" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /api/v1/products/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      summary: Get a product
+      tags: [products]
+      responses:
+        "200":
+          description: Product
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Product" }
+        "404": { $ref: "#/components/responses/Error" }
+    patch:
+      summary: Partially update a product (owner, admin, manager, stock_clerk)
+      tags: [products]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProductUpdate" }
+      responses:
+        "200":
+          description: Updated product
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Product" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /api/v1/products/{id}/barcodes:
+    post:
+      summary: Assign a barcode to a product
+      tags: [products]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [barcode]
+              properties:
+                barcode: { type: string, maxLength: 64 }
+      responses:
+        "200":
+          description: Updated product
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Product" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /api/v1/products/{id}/barcodes/{code}:
+    delete:
+      summary: Remove a barcode from a product
+      tags: [products]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: code, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Updated product
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Product" }
+        "404": { $ref: "#/components/responses/Error" }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                type: object
+                properties:
+                  code: { type: string, examples: [bad_request, unauthorized, forbidden, not_found, conflict, internal] }
+                  message: { type: string }
+
+  schemas:
+    Role:
+      type: string
+      enum: [owner, admin, manager, stock_clerk, cashier]
+
+    User:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string }
+        name: { type: string }
+        role: { $ref: "#/components/schemas/Role" }
+        active: { type: boolean }
+        created_at: { type: string, format: date-time }
+
+    TokenResponse:
+      type: object
+      properties:
+        access_token: { type: string }
+        refresh_token: { type: string }
+        expires_at: { type: string, format: date-time }
+        user: { $ref: "#/components/schemas/User" }
+
+    Product:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        sku: { type: string }
+        name: { type: string }
+        description: { type: string }
+        category_id: { type: [string, "null"], format: uuid }
+        price_cents: { type: integer }
+        cost_cents: { type: integer }
+        tax_rate_bp: { type: integer }
+        track_stock: { type: boolean }
+        active: { type: boolean }
+        barcodes: { type: array, items: { type: string } }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    ProductCreate:
+      type: object
+      required: [sku, name, price_cents]
+      properties:
+        sku: { type: string }
+        name: { type: string }
+        description: { type: string }
+        category_id: { type: [string, "null"], format: uuid }
+        price_cents: { type: integer, minimum: 0 }
+        cost_cents: { type: integer, minimum: 0 }
+        tax_rate_bp: { type: integer, minimum: 0, maximum: 10000 }
+        track_stock: { type: boolean, default: true }
+        barcodes: { type: array, items: { type: string, maxLength: 64 } }
+
+    ProductUpdate:
+      type: object
+      description: Only the fields present are changed.
+      properties:
+        sku: { type: string }
+        name: { type: string }
+        description: { type: string }
+        category_id: { type: string, format: uuid }
+        price_cents: { type: integer, minimum: 0 }
+        cost_cents: { type: integer, minimum: 0 }
+        tax_rate_bp: { type: integer, minimum: 0, maximum: 10000 }
+        track_stock: { type: boolean }
+        active: { type: boolean }

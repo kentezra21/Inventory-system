@@ -1,0 +1,33 @@
+// GENERATED CODE - DO NOT MODIFY BY HAND
+
+part of 'user.dart';
+
+// **************************************************************************
+// JsonSerializableGenerator
+// **************************************************************************
+
+User _$UserFromJson(Map<String, dynamic> json) => User(
+  id: json['id'] as String,
+  email: json['email'] as String,
+  name: json['name'] as String,
+  role: $enumDecode(_$RoleEnumMap, json['role']),
+  active: json['active'] as bool,
+  createdAt: DateTime.parse(json['created_at'] as String),
+);
+
+Map<String, dynamic> _$UserToJson(User instance) => <String, dynamic>{
+  'id': instance.id,
+  'email': instance.email,
+  'name': instance.name,
+  'role': _$RoleEnumMap[instance.role]!,
+  'active': instance.active,
+  'created_at': instance.createdAt.toIso8601String(),
+};
+
+const _$RoleEnumMap = {
+  Role.owner: 'owner',
+  Role.admin: 'admin',
+  Role.manager: 'manager',
+  Role.stockClerk: 'stock_clerk',
+  Role.cashier: 'cashier',
+};

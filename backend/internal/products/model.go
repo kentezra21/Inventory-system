@@ -1,0 +1,139 @@
+// Package products manages the product catalog and its barcodes.
+package products
+
+import (
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/google/uuid"
+
+	"github.com/kentezra21/inventory-system/backend/internal/httpx"
+)
+
+type Product struct {
+	ID          uuid.UUID  `json:"id"`
+	SKU         string     `json:"sku"`
+	Name        string     `json:"name"`
+	Description string     `json:"description"`
+	CategoryID  *uuid.UUID `json:"category_id"`
+	PriceCents  int64      `json:"price_cents"`
+	CostCents   int64      `json:"cost_cents"`
+	TaxRateBP   int        `json:"tax_rate_bp"`
+	TrackStock  bool       `json:"track_stock"`
+	Active      bool       `json:"active"`
+	Barcodes    []string   `json:"barcodes"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+}
+
+type CreateInput struct {
+	SKU         string     `json:"sku"`
+	Name        string     `json:"name"`
+	Description string     `json:"description"`
+	CategoryID  *uuid.UUID `json:"category_id"`
+	PriceCents  int64      `json:"price_cents"`
+	CostCents   int64      `json:"cost_cents"`
+	TaxRateBP   int        `json:"tax_rate_bp"`
+	TrackStock  *bool      `json:"track_stock"`
+	Barcodes    []string   `json:"barcodes"`
+}
+
+func (in *CreateInput) Normalize() error {
+	in.SKU = strings.TrimSpace(in.SKU)
+	in.Name = strings.TrimSpace(in.Name)
+	if in.SKU == "" {
+		return httpx.BadRequest("sku is required")
+	}
+	if in.Name == "" {
+		return httpx.BadRequest("name is required")
+	}
+	if err := validateMoney(in.PriceCents, in.CostCents, in.TaxRateBP); err != nil {
+		return err
+	}
+	if in.TrackStock == nil {
+		t := true
+		in.TrackStock = &t
+	}
+	seen := map[string]bool{}
+	codes := make([]string, 0, len(in.Barcodes))
+	for _, raw := range in.Barcodes {
+		code, err := NormalizeBarcode(raw)
+		if err != nil {
+			return err
+		}
+		if !seen[code] {
+			seen[code] = true
+			codes = append(codes, code)
+		}
+	}
+	in.Barcodes = codes
+	return nil
+}
+
+// UpdateInput is a partial update; nil fields are left unchanged.
+type UpdateInput struct {
+	SKU         *string    `json:"sku"`
+	Name        *string    `json:"name"`
+	Description *string    `json:"description"`
+	CategoryID  *uuid.UUID `json:"category_id"`
+	PriceCents  *int64     `json:"price_cents"`
+	CostCents   *int64     `json:"cost_cents"`
+	TaxRateBP   *int       `json:"tax_rate_bp"`
+	TrackStock  *bool      `json:"track_stock"`
+	Active      *bool      `json:"active"`
+}
+
+func (in *UpdateInput) Normalize() error {
+	for _, f := range []**string{&in.SKU, &in.Name} {
+		if *f != nil {
+			v := strings.TrimSpace(**f)
+			if v == "" {
+				return httpx.BadRequest("sku and name cannot be empty")
+			}
+			*f = &v
+		}
+	}
+	var price, cost int64
+	var tax int
+	if in.PriceCents != nil {
+		price = *in.PriceCents
+	}
+	if in.CostCents != nil {
+		cost = *in.CostCents
+	}
+	if in.TaxRateBP != nil {
+		tax = *in.TaxRateBP
+	}
+	return validateMoney(price, cost, tax)
+}
+
+func validateMoney(price, cost int64, taxBP int) error {
+	if price < 0 || cost < 0 {
+		return httpx.BadRequest("price_cents and cost_cents must be >= 0")
+	}
+	if taxBP < 0 || taxBP > 10000 {
+		return httpx.BadRequest("tax_rate_bp must be between 0 and 10000")
+	}
+	return nil
+}
+
+const maxBarcodeLen = 64
+
+// NormalizeBarcode trims a scanned code and rejects empty, overlong or
+// non-printable values. Scanners often append whitespace or control characters.
+func NormalizeBarcode(raw string) (string, error) {
+	code := strings.TrimFunc(raw, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) })
+	if code == "" {
+		return "", httpx.BadRequest("barcode cannot be empty")
+	}
+	if len(code) > maxBarcodeLen {
+		return "", httpx.BadRequest("barcode is too long")
+	}
+	for _, r := range code {
+		if !unicode.IsPrint(r) || unicode.IsSpace(r) {
+			return "", httpx.BadRequest("barcode contains invalid characters")
+		}
+	}
+	return code, nil
+}

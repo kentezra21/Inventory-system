@@ -1,0 +1,22 @@
+/// Shared code for the Inventory and POS apps: models, API client, auth and
+/// barcode scanning.
+library;
+
+export 'src/api/api_client.dart';
+export 'src/api/api_exception.dart';
+export 'src/api/auth_api.dart';
+export 'src/api/products_api.dart';
+export 'src/auth/providers.dart';
+export 'src/auth/session_store.dart';
+export 'src/barcode/barcode_input.dart';
+export 'src/barcode/barcode_utils.dart';
+export 'src/barcode/camera_scanner.dart';
+export 'src/barcode/keyboard_wedge_listener.dart';
+export 'src/config.dart';
+export 'src/demo/demo_backend.dart';
+export 'src/demo/demo_banner.dart';
+export 'src/models/auth_session.dart';
+export 'src/models/product.dart';
+export 'src/models/user.dart';
+export 'src/money.dart';
+export 'src/ui/login_page.dart';

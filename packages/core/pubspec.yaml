@@ -1,0 +1,29 @@
+name: core
+description: Shared models, API client, auth and barcode scanning for the Inventory and POS apps.
+version: 0.1.0
+publish_to: none
+resolution: workspace
+
+environment:
+  sdk: ^3.12.2
+  flutter: ">=3.30.0"
+
+dependencies:
+  dio: ^5.11.1
+  flutter:
+    sdk: flutter
+  flutter_riverpod: ^3.4.3
+  flutter_secure_storage: ^11.2.0
+  json_annotation: ^4.12.0
+  mobile_scanner: ^7.4.2
+  uuid: ^4.6.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  json_serializable: ^6.14.1
+  build_runner: ^2.15.1
+  mocktail: ^1.0.5
+
+flutter:

@@ -1,0 +1,91 @@
+// Package server wires handlers, middleware and routes into one http.Handler.
+package server
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+	"github.com/go-chi/cors"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/kentezra21/inventory-system/backend/api"
+	"github.com/kentezra21/inventory-system/backend/internal/auth"
+	"github.com/kentezra21/inventory-system/backend/internal/config"
+	"github.com/kentezra21/inventory-system/backend/internal/httpx"
+	"github.com/kentezra21/inventory-system/backend/internal/products"
+)
+
+type h = httpx.HandlerFunc
+
+func New(cfg config.Config, pool *pgxpool.Pool) http.Handler {
+	tokens := auth.NewTokenService(cfg.JWTSecret, cfg.AccessTokenTTL)
+	authStore := auth.NewStore(pool)
+	authH := auth.NewHandler(authStore, tokens, cfg.RefreshTokenTTL)
+	productH := products.NewHandler(products.NewStore(pool))
+
+	r := chi.NewRouter()
+	r.Use(middleware.RequestID, middleware.RealIP, requestLogger, middleware.Recoverer)
+	r.Use(cors.Handler(cors.Options{
+		AllowedOrigins: cfg.CORSOrigins,
+		AllowedMethods: []string{"GET", "POST", "PATCH", "DELETE", "OPTIONS"},
+		AllowedHeaders: []string{"Authorization", "Content-Type"},
+		MaxAge:         300,
+	}))
+
+	r.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if err := pool.Ping(ctx); err != nil {
+			_ = httpx.JSON(w, http.StatusServiceUnavailable, map[string]string{"status": "db_unavailable"})
+			return
+		}
+		_ = httpx.JSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	})
+	if !cfg.IsProduction() {
+		r.Get("/openapi.yaml", api.ServeSpec)
+		r.Get("/docs", api.ServeDocs)
+	}
+
+	r.Route("/api/v1", func(r chi.Router) {
+		r.Method(http.MethodPost, "/auth/login", h(authH.Login))
+		r.Method(http.MethodPost, "/auth/refresh", h(authH.Refresh))
+
+		r.Group(func(r chi.Router) {
+			r.Use(auth.Authenticate(tokens))
+			r.Method(http.MethodGet, "/me", h(authH.Me))
+
+			// Every signed-in role can read the catalog and resolve barcodes.
+			r.Method(http.MethodGet, "/products", h(productH.List))
+			r.Method(http.MethodGet, "/products/by-barcode/{code}", h(productH.ByBarcode))
+			r.Method(http.MethodGet, "/products/{id}", h(productH.Get))
+
+			r.Group(func(r chi.Router) {
+				r.Use(auth.RequireRole(auth.RoleOwner, auth.RoleAdmin, auth.RoleManager, auth.RoleStockClerk))
+				r.Method(http.MethodPost, "/products", h(productH.Create))
+				r.Method(http.MethodPatch, "/products/{id}", h(productH.Update))
+				r.Method(http.MethodPost, "/products/{id}/barcodes", h(productH.AddBarcode))
+				r.Method(http.MethodDelete, "/products/{id}/barcodes/{code}", h(productH.RemoveBarcode))
+			})
+		})
+	})
+	return r
+}
+
+func requestLogger(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
+		next.ServeHTTP(ww, r)
+		slog.InfoContext(r.Context(), "request",
+			"method", r.Method,
+			"path", r.URL.Path,
+			"status", ww.Status(),
+			"duration_ms", time.Since(start).Milliseconds(),
+			"request_id", middleware.GetReqID(r.Context()),
+		)
+	})
+}

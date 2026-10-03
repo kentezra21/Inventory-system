@@ -1,0 +1,13 @@
+name: inventory_system_workspace
+publish_to: none
+
+environment:
+  sdk: ^3.12.2
+
+workspace:
+  - packages/core
+  - apps/inventory_app
+  - apps/pos_app
+
+dev_dependencies:
+  build_runner: any

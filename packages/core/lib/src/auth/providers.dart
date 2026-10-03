@@ -1,0 +1,66 @@
+import 'dart:async';
+
+import 'package:dio/dio.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../api/api_client.dart';
+import '../api/auth_api.dart';
+import '../api/products_api.dart';
+import '../config.dart';
+import '../demo/demo_backend.dart';
+import '../models/auth_session.dart';
+import 'session_store.dart';
+
+/// Backend origin, e.g. `http://localhost:8080`. Override in tests.
+final apiBaseUrlProvider = Provider<String>((ref) => ApiConfig.baseUrl);
+
+// Demo sessions are stored separately so they never collide with real ones.
+final tokenStorageProvider = Provider<TokenStorage>(
+  (ref) => SecureTokenStorage(key: ApiConfig.demoMode ? 'demo_auth_session' : 'auth_session'),
+);
+
+final sessionStoreProvider = Provider<SessionStore>((ref) {
+  final store = SessionStore(ref.watch(tokenStorageProvider));
+  ref.onDispose(store.dispose);
+  return store;
+});
+
+final apiClientProvider = Provider<ApiClient>((ref) {
+  if (ApiConfig.demoMode) {
+    final demo = DemoBackend();
+    return ApiClient(
+      baseUrl: 'http://demo',
+      sessions: ref.watch(sessionStoreProvider),
+      dio: Dio()..httpClientAdapter = demo,
+      plainDio: Dio()..httpClientAdapter = demo,
+    );
+  }
+  return ApiClient(baseUrl: ref.watch(apiBaseUrlProvider), sessions: ref.watch(sessionStoreProvider));
+});
+
+final authApiProvider = Provider<AuthApi>((ref) => AuthApi(ref.watch(apiClientProvider).dio));
+
+final productsApiProvider = Provider<ProductsApi>((ref) => ProductsApi(ref.watch(apiClientProvider).dio));
+
+/// The signed-in session, or null when logged out.
+final authControllerProvider = AsyncNotifierProvider<AuthController, AuthSession?>(AuthController.new);
+
+class AuthController extends AsyncNotifier<AuthSession?> {
+  StreamSubscription<AuthSession?>? _sub;
+
+  @override
+  Future<AuthSession?> build() async {
+    final store = ref.watch(sessionStoreProvider);
+    // Follow token refreshes and forced logouts made by the API client.
+    _sub = store.changes.listen((s) => state = AsyncData(s));
+    ref.onDispose(() => _sub?.cancel());
+    return store.load();
+  }
+
+  Future<void> login(String email, String password) async {
+    final session = await ref.read(authApiProvider).login(email, password);
+    await ref.read(sessionStoreProvider).save(session);
+  }
+
+  Future<void> logout() => ref.read(sessionStoreProvider).clear();
+}

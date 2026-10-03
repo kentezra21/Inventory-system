@@ -1,0 +1,69 @@
+// Package config loads API configuration from environment variables.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+)
+
+type Config struct {
+	Env               string // "development" or "production"
+	Addr              string
+	DatabaseURL       string
+	JWTSecret         string
+	AccessTokenTTL    time.Duration
+	RefreshTokenTTL   time.Duration
+	CORSOrigins       []string
+	SeedOwnerEmail    string
+	SeedOwnerPassword string
+}
+
+func Load() (Config, error) {
+	cfg := Config{
+		Env:               getenv("APP_ENV", "development"),
+		Addr:              getenv("HTTP_ADDR", ":8080"),
+		DatabaseURL:       os.Getenv("DATABASE_URL"),
+		JWTSecret:         os.Getenv("JWT_SECRET"),
+		CORSOrigins:       splitList(getenv("CORS_ORIGINS", "*")),
+		SeedOwnerEmail:    os.Getenv("SEED_OWNER_EMAIL"),
+		SeedOwnerPassword: os.Getenv("SEED_OWNER_PASSWORD"),
+	}
+
+	var err error
+	if cfg.AccessTokenTTL, err = time.ParseDuration(getenv("ACCESS_TOKEN_TTL", "15m")); err != nil {
+		return cfg, fmt.Errorf("ACCESS_TOKEN_TTL: %w", err)
+	}
+	if cfg.RefreshTokenTTL, err = time.ParseDuration(getenv("REFRESH_TOKEN_TTL", "720h")); err != nil {
+		return cfg, fmt.Errorf("REFRESH_TOKEN_TTL: %w", err)
+	}
+
+	if cfg.DatabaseURL == "" {
+		return cfg, errors.New("DATABASE_URL is required")
+	}
+	if len(cfg.JWTSecret) < 32 {
+		return cfg, errors.New("JWT_SECRET must be at least 32 characters")
+	}
+	return cfg, nil
+}
+
+func (c Config) IsProduction() bool { return c.Env == "production" }
+
+func getenv(key, fallback string) string {
+	if v, ok := os.LookupEnv(key); ok && v != "" {
+		return v
+	}
+	return fallback
+}
+
+func splitList(s string) []string {
+	var out []string
+	for _, part := range strings.Split(s, ",") {
+		if p := strings.TrimSpace(part); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
