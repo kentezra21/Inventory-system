@@ -18,6 +18,7 @@ import (
 	"github.com/kentezra21/inventory-system/backend/internal/httpx"
 	"github.com/kentezra21/inventory-system/backend/internal/inventory"
 	"github.com/kentezra21/inventory-system/backend/internal/products"
+	"github.com/kentezra21/inventory-system/backend/internal/sales"
 )
 
 type h = httpx.HandlerFunc
@@ -28,6 +29,7 @@ func New(cfg config.Config, pool *pgxpool.Pool) http.Handler {
 	authH := auth.NewHandler(authStore, tokens, cfg.RefreshTokenTTL)
 	productH := products.NewHandler(products.NewStore(pool))
 	inventoryH := inventory.NewHandler(inventory.NewStore(pool))
+	salesH := sales.NewHandler(sales.NewStore(pool))
 
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID, middleware.RealIP, requestLogger, middleware.Recoverer)
@@ -77,6 +79,23 @@ func New(cfg config.Config, pool *pgxpool.Pool) http.Handler {
 				r.Method(http.MethodPost, "/products/{id}/barcodes", h(productH.AddBarcode))
 				r.Method(http.MethodDelete, "/products/{id}/barcodes/{code}", h(productH.RemoveBarcode))
 				r.Method(http.MethodPost, "/inventory/movements", h(inventoryH.Record))
+			})
+
+			// Selling roles. Cashiers only ever see their own sales.
+			r.Group(func(r chi.Router) {
+				r.Use(auth.RequireRole(auth.RoleOwner, auth.RoleAdmin, auth.RoleManager, auth.RoleCashier))
+				r.Method(http.MethodPost, "/sales", h(salesH.Create))
+				r.Method(http.MethodGet, "/sales", h(salesH.List))
+				r.Method(http.MethodGet, "/sales/summary", h(salesH.Summary))
+				r.Method(http.MethodGet, "/sales/{id}", h(salesH.Get))
+			})
+
+			r.Group(func(r chi.Router) {
+				r.Use(auth.RequireRole(auth.RoleOwner, auth.RoleAdmin, auth.RoleManager))
+				r.Method(http.MethodGet, "/reports/daily", h(salesH.Daily))
+				r.Method(http.MethodGet, "/reports/top-products", h(salesH.TopProducts))
+				r.Method(http.MethodGet, "/reports/stock-value", h(salesH.StockValue))
+				r.Method(http.MethodGet, "/reports/forecast", h(salesH.Forecast))
 			})
 		})
 	})

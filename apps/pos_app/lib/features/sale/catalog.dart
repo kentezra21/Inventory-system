@@ -2,17 +2,21 @@ import 'package:core/core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-/// Sellable products matching the search text ('' lists everything).
+/// Sellable products matching the search text ('' lists everything). Name
+/// matches that start with the text come first.
 final sellableProductsProvider = FutureProvider.autoDispose.family<List<Product>, String>((ref, query) async {
   final items = await ref.watch(productsApiProvider).list(query: query, limit: 200);
   return items.where((p) => p.active).toList();
 });
 
-/// Searchable grid of product tiles; tapping a tile calls [onPick].
+/// Searchable grid of product tiles; tapping a tile calls [onPick]. Pass a
+/// [search] controller to fill the search box from elsewhere (for example
+/// when a typed name in the scan box matches several products).
 class ProductPicker extends ConsumerStatefulWidget {
-  const ProductPicker({super.key, required this.onPick, this.padding = EdgeInsets.zero});
+  const ProductPicker({super.key, required this.onPick, this.search, this.padding = EdgeInsets.zero});
 
   final ValueChanged<Product> onPick;
+  final TextEditingController? search;
   final EdgeInsets padding;
 
   @override
@@ -20,33 +24,55 @@ class ProductPicker extends ConsumerStatefulWidget {
 }
 
 class _ProductPickerState extends ConsumerState<ProductPicker> {
-  String _query = '';
+  late final TextEditingController _search = widget.search ?? TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _search.addListener(_changed);
+  }
+
+  void _changed() => setState(() {});
+
+  @override
+  void dispose() {
+    _search.removeListener(_changed);
+    if (widget.search == null) _search.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    final products = ref.watch(sellableProductsProvider(_query));
+    final query = _search.text.trim();
+    final products = ref.watch(sellableProductsProvider(query));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
           padding: EdgeInsets.fromLTRB(widget.padding.left, 0, widget.padding.right, 12),
           child: TextField(
-            onChanged: (v) => setState(() => _query = v.trim()),
-            decoration: const InputDecoration(hintText: 'Search products', prefixIcon: Icon(Icons.search, size: 20)),
+            controller: _search,
+            decoration: InputDecoration(
+              hintText: 'Search by name, e.g. “mil”',
+              prefixIcon: const Icon(Icons.search, size: 20),
+              suffixIcon: query.isEmpty
+                  ? null
+                  : IconButton(tooltip: 'Clear', icon: const Icon(Icons.close, size: 18), onPressed: _search.clear),
+            ),
           ),
         ),
         Expanded(
           child: switch (products) {
             AsyncData(:final value) when value.isEmpty => EmptyState(
               icon: Icons.search_off,
-              title: _query.isEmpty ? 'No products for sale' : 'No matches for “$_query”',
-              message: _query.isEmpty ? 'Add products in the Inventory app.' : null,
+              title: query.isEmpty ? 'No products for sale' : 'No matches for “$query”',
+              message: query.isEmpty ? 'Add products in the Inventory app.' : null,
             ),
             AsyncData(:final value) => GridView.builder(
               padding: EdgeInsets.fromLTRB(widget.padding.left, 0, widget.padding.right, widget.padding.bottom),
               gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
                 maxCrossAxisExtent: 180,
-                mainAxisExtent: 128,
+                mainAxisExtent: 136,
                 crossAxisSpacing: 10,
                 mainAxisSpacing: 10,
               ),
@@ -58,7 +84,7 @@ class _ProductPickerState extends ConsumerState<ProductPicker> {
               title: 'Couldn’t load products',
               message: error is ApiException ? error.message : '$error',
               action: OutlinedButton(
-                onPressed: () => ref.invalidate(sellableProductsProvider(_query)),
+                onPressed: () => ref.invalidate(sellableProductsProvider(query)),
                 child: const Text('Try again'),
               ),
             ),
@@ -67,6 +93,24 @@ class _ProductPickerState extends ConsumerState<ProductPicker> {
         ),
       ],
     );
+  }
+}
+
+/// "12 left" badge, amber when low and red when out.
+class StockBadge extends StatelessWidget {
+  const StockBadge({super.key, required this.product});
+
+  final Product product;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!product.trackStock) return const SizedBox.shrink();
+    final qty = formatQty(product.stockQty);
+    return switch (product.stockStatus) {
+      StockStatus.out => const StatusPill('Out', tone: PillTone.danger),
+      StockStatus.low => StatusPill('$qty left', tone: PillTone.warning),
+      StockStatus.inStock => StatusPill('$qty left'),
+    };
   }
 }
 
@@ -88,7 +132,22 @@ class _ProductTile extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              ProductAvatar(product: product, size: 36),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  ProductAvatar(product: product, size: 36),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.topRight,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: StockBadge(product: product),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
               const Spacer(),
               Text(product.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: theme.textTheme.titleSmall),
               const SizedBox(height: 2),

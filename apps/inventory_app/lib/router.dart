@@ -9,6 +9,7 @@ import 'features/products/product_form_page.dart';
 import 'features/products/products_page.dart';
 import 'features/scan/scan_page.dart';
 import 'features/shell/app_shell.dart';
+import 'features/stock/activity_page.dart';
 import 'features/stock/receive_page.dart';
 import 'features/stock/stock_page.dart';
 
@@ -74,7 +75,15 @@ final routerProvider = Provider<GoRouter>((ref) {
               ),
             ],
           ),
-          GoRoute(path: '/stock', builder: (_, _) => const StockPage()),
+          GoRoute(
+            path: '/stock',
+            // A new key per filter so "View" on a low-stock alert re-applies it.
+            builder: (_, state) {
+              final filter = StockFilter.values.asNameMap()[state.uri.queryParameters['filter']] ?? StockFilter.all;
+              return StockPage(key: ValueKey(filter), initialFilter: filter);
+            },
+          ),
+          GoRoute(path: '/stock/activity', builder: (_, _) => const ActivityPage()),
           GoRoute(path: '/scan', builder: (_, _) => const ScanPage()),
         ],
       ),

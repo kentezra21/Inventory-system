@@ -1,0 +1,201 @@
+import 'package:json_annotation/json_annotation.dart';
+
+part 'sale.g.dart';
+
+enum PaymentMethod { cash, card, mobile, other }
+
+@JsonSerializable(fieldRename: FieldRename.snake)
+class SaleItem {
+  const SaleItem({
+    required this.productId,
+    required this.name,
+    required this.qty,
+    required this.unitPriceCents,
+    required this.taxRateBp,
+    required this.lineTotalCents,
+  });
+
+  factory SaleItem.fromJson(Map<String, dynamic> json) => _$SaleItemFromJson(json);
+
+  final String productId;
+  final String name;
+  final double qty;
+  final int unitPriceCents;
+  final int taxRateBp;
+
+  /// Before the sale-level discount.
+  final int lineTotalCents;
+
+  Map<String, dynamic> toJson() => _$SaleItemToJson(this);
+}
+
+@JsonSerializable(fieldRename: FieldRename.snake)
+class Payment {
+  const Payment({required this.method, required this.amountCents, this.reference = ''});
+
+  factory Payment.fromJson(Map<String, dynamic> json) => _$PaymentFromJson(json);
+
+  final PaymentMethod method;
+
+  /// On a recorded sale: the amount applied (cash is net of change). In a
+  /// [SaleDraft]: what the customer handed over.
+  final int amountCents;
+  final String reference;
+
+  Map<String, dynamic> toJson() => _$PaymentToJson(this);
+}
+
+/// On-hand quantity right after a sale.
+@JsonSerializable(fieldRename: FieldRename.snake, createToJson: false)
+class StockAfterSale {
+  const StockAfterSale({required this.productId, required this.qty, required this.reorderLevel});
+
+  factory StockAfterSale.fromJson(Map<String, dynamic> json) => _$StockAfterSaleFromJson(json);
+
+  final String productId;
+  final double qty;
+  final double reorderLevel;
+}
+
+@JsonSerializable(fieldRename: FieldRename.snake, createToJson: false)
+class Sale {
+  const Sale({
+    required this.id,
+    required this.clientSaleId,
+    required this.receiptNo,
+    required this.locationId,
+    required this.cashierId,
+    required this.cashierName,
+    required this.subtotalCents,
+    required this.taxCents,
+    required this.discountCents,
+    required this.totalCents,
+    required this.status,
+    required this.needsReview,
+    required this.createdAt,
+    required this.itemCount,
+    this.items = const [],
+    this.payments = const [],
+    this.changeCents,
+    this.duplicate = false,
+    this.stockAfter = const [],
+  });
+
+  factory Sale.fromJson(Map<String, dynamic> json) => _$SaleFromJson(json);
+
+  final String id;
+  final String clientSaleId;
+  final int receiptNo;
+  final String locationId;
+  final String cashierId;
+  final String cashierName;
+
+  /// Excluding tax, after the discount.
+  final int subtotalCents;
+  final int taxCents;
+  final int discountCents;
+
+  /// What the customer paid.
+  final int totalCents;
+  final String status;
+
+  /// True when more was sold than was on hand.
+  final bool needsReview;
+  final DateTime createdAt;
+  final double itemCount;
+  @JsonKey(defaultValue: [])
+  final List<SaleItem> items;
+  @JsonKey(defaultValue: [])
+  final List<Payment> payments;
+
+  /// Only on a newly created sale: cash to hand back.
+  final int? changeCents;
+
+  /// True when this sale had already been recorded (a retried request).
+  @JsonKey(defaultValue: false)
+  final bool duplicate;
+
+  /// Only on a newly created sale.
+  @JsonKey(defaultValue: [])
+  final List<StockAfterSale> stockAfter;
+
+  int get grossCents => totalCents + discountCents;
+}
+
+class SaleLineDraft {
+  const SaleLineDraft(this.productId, this.qty);
+
+  final String productId;
+  final double qty;
+
+  Map<String, dynamic> toJson() => {'product_id': productId, 'qty': qty};
+}
+
+/// A sale to record. Generate [clientSaleId] once per sale and reuse it on
+/// retries so the server never records it twice.
+class SaleDraft {
+  const SaleDraft({
+    required this.clientSaleId,
+    required this.items,
+    required this.payments,
+    this.discountCents = 0,
+    this.createdAt,
+  });
+
+  final String clientSaleId;
+  final List<SaleLineDraft> items;
+  final List<Payment> payments;
+  final int discountCents;
+  final DateTime? createdAt;
+
+  Map<String, dynamic> toJson() => {
+    'client_sale_id': clientSaleId,
+    'discount_cents': discountCents,
+    if (createdAt != null) 'created_at': createdAt!.toUtc().toIso8601String(),
+    'items': [for (final i in items) i.toJson()],
+    'payments': [for (final p in payments) p.toJson()],
+  };
+}
+
+@JsonSerializable(fieldRename: FieldRename.snake, createToJson: false)
+class MethodTotal {
+  const MethodTotal({required this.method, required this.amountCents, required this.count});
+
+  factory MethodTotal.fromJson(Map<String, dynamic> json) => _$MethodTotalFromJson(json);
+
+  final PaymentMethod method;
+  final int amountCents;
+  final int count;
+}
+
+/// End-of-day style roll-up of completed sales.
+@JsonSerializable(fieldRename: FieldRename.snake, createToJson: false)
+class SalesSummary {
+  const SalesSummary({
+    required this.saleCount,
+    required this.itemCount,
+    required this.grossCents,
+    required this.discountCents,
+    required this.totalCents,
+    required this.taxCents,
+    required this.byMethod,
+    this.costCents,
+  });
+
+  factory SalesSummary.fromJson(Map<String, dynamic> json) => _$SalesSummaryFromJson(json);
+
+  final int saleCount;
+  final double itemCount;
+
+  /// Before discounts.
+  final int grossCents;
+  final int discountCents;
+
+  /// Taken from customers.
+  final int totalCents;
+  final int taxCents;
+
+  /// Cost of goods sold; only returned to owners, admins and managers.
+  final int? costCents;
+  final List<MethodTotal> byMethod;
+}

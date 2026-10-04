@@ -1,0 +1,161 @@
+package sales
+
+import (
+	"context"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/kentezra21/inventory-system/backend/internal/db"
+)
+
+// Integration test: runs only when TEST_DATABASE_URL points at a disposable
+// Postgres database, e.g. the one from docker compose.
+func newTestStore(t *testing.T) (*Store, *pgxpool.Pool) {
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	if err := db.Migrate(url); err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.Connect(context.Background(), url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	return NewStore(pool), pool
+}
+
+func seed(t *testing.T, pool *pgxpool.Pool, price, cost int64, taxBP int, onHand float64) uuid.UUID {
+	t.Helper()
+	ctx := context.Background()
+	var id uuid.UUID
+	sku := "SALE-" + uuid.NewString()[:8]
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO products (sku, name, price_cents, cost_cents, tax_rate_bp, reorder_level)
+		 VALUES ($1, $1, $2, $3, $4, 2) RETURNING id`, sku, price, cost, taxBP).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO stock_levels (product_id, location_id, qty)
+		 SELECT $1, id, $2 FROM locations WHERE active ORDER BY created_at, name LIMIT 1`, id, onHand); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func cashier(t *testing.T, pool *pgxpool.Pool) uuid.UUID {
+	t.Helper()
+	var id uuid.UUID
+	if err := pool.QueryRow(context.Background(),
+		`INSERT INTO users (email, name, password_hash, role) VALUES ($1, 'Till Tester', 'x', 'cashier') RETURNING id`,
+		uuid.NewString()+"@test.local").Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func input(t *testing.T, items []ItemInput, discount int64, pay ...PaymentLine) CreateInput {
+	t.Helper()
+	in := CreateInput{ClientSaleID: uuid.New(), Items: items, DiscountCents: discount, Payments: pay}
+	if err := in.Normalize(time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	return in
+}
+
+func TestCreateSaleDeductsStockAndIsIdempotent(t *testing.T) {
+	s, pool := newTestStore(t)
+	ctx := context.Background()
+	user := cashier(t, pool)
+	milk := seed(t, pool, 11600, 9000, 1600, 10)
+	bag := seed(t, pool, 500, 100, 0, 1)
+	start := time.Now().Add(-time.Second)
+
+	in := input(t, []ItemInput{{ProductID: milk, Qty: 2}, {ProductID: bag, Qty: 1}}, 2370,
+		PaymentLine{Method: "cash", AmountCents: 50000})
+	sale, err := s.Create(ctx, user, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sale.TotalCents != 21330 || sale.TaxCents != 2880 || sale.DiscountCents != 2370 || *sale.ChangeCents != 28670 {
+		t.Fatalf("totals: %+v", sale)
+	}
+	if sale.ReceiptNo == 0 || sale.CashierName != "Till Tester" || len(sale.Items) != 2 || sale.NeedsReview {
+		t.Fatalf("header: %+v", sale)
+	}
+	if len(sale.Payments) != 1 || sale.Payments[0].AmountCents != 21330 {
+		t.Fatalf("payments: %+v", sale.Payments)
+	}
+	left := map[uuid.UUID]float64{}
+	for _, a := range sale.StockAfter {
+		left[a.ProductID] = a.Qty
+	}
+	if left[milk] != 8 || left[bag] != 0 {
+		t.Fatalf("stock after: %+v", sale.StockAfter)
+	}
+
+	again, err := s.Create(ctx, user, in)
+	if err != nil || !again.Duplicate || again.ID != sale.ID {
+		t.Fatalf("a retry should return the same sale: %+v %v", again, err)
+	}
+	var movements int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM stock_movements WHERE ref_id = $1`, sale.ID).Scan(&movements); err != nil {
+		t.Fatal(err)
+	}
+	if movements != 2 {
+		t.Fatalf("a retry must not deduct stock twice: %d movements", movements)
+	}
+
+	sum, err := s.Summary(ctx, Range{From: start, To: time.Now().Add(time.Minute), CashierID: &user}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.SaleCount != 1 || sum.TotalCents != 21330 || sum.GrossCents != 23700 || sum.DiscountCents != 2370 ||
+		*sum.CostCents != 18100 || len(sum.ByMethod) != 1 || sum.ByMethod[0].Method != "cash" {
+		t.Fatalf("summary: %+v", sum)
+	}
+}
+
+func TestOversellingIsFlaggedForReview(t *testing.T) {
+	s, pool := newTestStore(t)
+	user := cashier(t, pool)
+	p := seed(t, pool, 1000, 500, 0, 1)
+	sale, err := s.Create(context.Background(), user,
+		input(t, []ItemInput{{ProductID: p, Qty: 3}}, 0, PaymentLine{Method: "card", AmountCents: 3000}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sale.NeedsReview || sale.StockAfter[0].Qty != -2 {
+		t.Fatalf("expected a review flag and -2 on hand: %+v", sale)
+	}
+}
+
+func TestForecastFromRecentSales(t *testing.T) {
+	s, pool := newTestStore(t)
+	ctx := context.Background()
+	user := cashier(t, pool)
+	p := seed(t, pool, 1000, 500, 0, 30)
+	if _, err := s.Create(ctx, user,
+		input(t, []ItemInput{{ProductID: p, Qty: 14}}, 0, PaymentLine{Method: "cash", AmountCents: 14000})); err != nil {
+		t.Fatal(err)
+	}
+	items, err := s.Forecast(ctx, 7, 14, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range items {
+		if f.ProductID == p {
+			// 14 sold over 7 days = 2/day; 16 left = 8 days; order 2×14 + 2 − 16 = 14.
+			if f.AvgDaily != 2 || f.DaysLeft == nil || *f.DaysLeft != 8 || f.SuggestedOrder != 14 {
+				t.Fatalf("forecast: %+v", f)
+			}
+			return
+		}
+	}
+	t.Fatal("product missing from the forecast")
+}

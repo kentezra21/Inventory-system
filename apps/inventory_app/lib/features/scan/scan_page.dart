@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../ui/format.dart';
 import '../products/product_providers.dart';
+import '../stock/stock_dialog.dart';
 
 /// Scan a barcode to see its product, or create one if it's unknown.
 class ScanPage extends ConsumerStatefulWidget {
@@ -102,7 +103,12 @@ class _ScanPageState extends ConsumerState<ScanPage> {
                     ],
                   ),
                 ),
-                _Found(:final product, :final barcode) => _FoundCard(product: product, barcode: barcode),
+                _Found(:final product, :final barcode) => _FoundCard(
+                  product: product,
+                  barcode: barcode,
+                  canManage: canCreate,
+                  onChanged: () => _lookup(barcode),
+                ),
                 _Unknown(:final barcode) => _Panel(
                   tone: PillTone.warning,
                   child: Wrap(
@@ -258,10 +264,14 @@ class _Panel extends StatelessWidget {
 }
 
 class _FoundCard extends StatelessWidget {
-  const _FoundCard({required this.product, required this.barcode});
+  const _FoundCard({required this.product, required this.barcode, required this.canManage, required this.onChanged});
 
   final Product product;
   final String barcode;
+  final bool canManage;
+
+  /// Called after stock was updated, to show the new quantity.
+  final VoidCallback onChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -328,6 +338,19 @@ class _FoundCard extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 12),
+                if (product.trackStock && canManage) ...[
+                  OutlinedButton(
+                    onPressed: () => showStockDialog(
+                      context,
+                      productId: product.id,
+                      productName: product.name,
+                      onHand: product.stockQty,
+                      initial: StockAction.remove,
+                    ).then((changed) => changed ? onChanged() : null),
+                    child: const Text('Update stock'),
+                  ),
+                  const SizedBox(width: 8),
+                ],
                 OutlinedButton(
                   onPressed: () => context.push('/products/${product.id}'),
                   child: const Text('Open product'),

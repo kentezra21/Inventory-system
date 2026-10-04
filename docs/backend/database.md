@@ -15,7 +15,7 @@ PostgreSQL 17. The schema lives in [`backend/migrations/`](../../backend/migrati
 | `product_barcodes` | `barcode` (PK) → `product_id`. **The link between the Inventory and POS scans.** |
 | `stock_levels` | Current quantity per (product, location). Only changed together with a `stock_movements` row, in one transaction (row locked `FOR UPDATE`). |
 | `stock_movements` | Append-only ledger: `receive`, `sale`, `adjust`, `transfer_in`, `transfer_out`, `return` |
-| `sales` | Sale header; `client_sale_id` is unique (offline idempotency); `needs_review` flags oversold offline sales |
+| `sales` | Sale header; `client_sale_id` is unique (idempotency); `receipt_no` (identity); `discount_cents`; `needs_review` flags oversold sales |
 | `sale_items` | Lines with name/price/cost/tax snapshots taken at the time of sale |
 | `payments` | `cash`, `card`, `mobile`, `other` |
 

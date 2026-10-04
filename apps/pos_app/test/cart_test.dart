@@ -4,20 +4,20 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pos_app/features/sale/cart.dart';
 
 Product _product(String id, int priceCents, {int taxBp = 1600}) => Product(
-      id: id,
-      sku: 'SKU-$id',
-      name: 'Item $id',
-      description: '',
-      categoryId: null,
-      priceCents: priceCents,
-      costCents: 0,
-      taxRateBp: taxBp,
-      trackStock: true,
-      active: true,
-      barcodes: const [],
-      createdAt: DateTime(2026),
-      updatedAt: DateTime(2026),
-    );
+  id: id,
+  sku: 'SKU-$id',
+  name: 'Item $id',
+  description: '',
+  categoryId: null,
+  priceCents: priceCents,
+  costCents: 0,
+  taxRateBp: taxBp,
+  trackStock: true,
+  active: true,
+  barcodes: const [],
+  createdAt: DateTime(2026),
+  updatedAt: DateTime(2026),
+);
 
 void main() {
   test('scanning the same product twice increments its quantity', () {

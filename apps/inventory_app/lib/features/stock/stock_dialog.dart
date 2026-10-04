@@ -6,7 +6,7 @@ import 'stock_providers.dart';
 
 enum StockAction { receive, count, remove }
 
-const _removeReasons = ['Damaged', 'Expired', 'Lost or stolen', 'Used in store', 'Other'];
+const _removeReasons = ['Damaged', 'Broken', 'Expired', 'Lost or stolen', 'Used in store', 'Other'];
 
 /// Receives, counts or removes stock for one product. Returns true when
 /// stock changed (caches are already refreshed).
@@ -48,6 +48,7 @@ class _StockDialogState extends ConsumerState<_StockDialog> {
   void initState() {
     super.initState();
     _qty.addListener(() => setState(() => _error = null));
+    _note.addListener(() => setState(() => _error = null));
   }
 
   @override
@@ -79,6 +80,7 @@ class _StockDialogState extends ConsumerState<_StockDialog> {
       StockAction.count when q < 0 => 'A count can’t be negative',
       StockAction.remove when q <= 0 => 'Enter a quantity above 0',
       StockAction.remove when q > widget.onHand => 'Only ${formatQty(widget.onHand)} on hand',
+      StockAction.remove when _reason == 'Other' && _note.text.trim().isEmpty => 'Describe what happened in the note',
       _ => null,
     };
   }
@@ -100,7 +102,9 @@ class _StockDialogState extends ConsumerState<_StockDialog> {
         case StockAction.receive:
           await api.receive({widget.productId: q}, note: note);
         case StockAction.count:
-          await api.adjust([StockAdjustment.counted(widget.productId, q)], note: note.isEmpty ? 'Stock count' : note);
+          await api.adjust([
+            StockAdjustment.counted(widget.productId, q),
+          ], note: note.isEmpty ? 'Stock count' : 'Stock count · $note');
         case StockAction.remove:
           await api.adjust([
             StockAdjustment.delta(widget.productId, -q),
@@ -122,6 +126,7 @@ class _StockDialogState extends ConsumerState<_StockDialog> {
     final muted = theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant);
     final after = _after;
     final error = _error ?? _problem;
+    final narrow = MediaQuery.sizeOf(context).width < 520;
 
     return Dialog(
       insetPadding: const EdgeInsets.all(16),
@@ -138,13 +143,21 @@ class _StockDialogState extends ConsumerState<_StockDialog> {
               const SizedBox(height: 20),
               SegmentedButton<StockAction>(
                 showSelectedIcon: false,
-                segments: const [
-                  ButtonSegment(value: StockAction.receive, label: Text('Receive'), icon: Icon(Icons.add_box_outlined)),
-                  ButtonSegment(value: StockAction.count, label: Text('Count'), icon: Icon(Icons.fact_check_outlined)),
+                segments: [
+                  ButtonSegment(
+                    value: StockAction.receive,
+                    label: const Text('Receive'),
+                    icon: narrow ? null : const Icon(Icons.add_box_outlined),
+                  ),
+                  ButtonSegment(
+                    value: StockAction.count,
+                    label: const Text('Count'),
+                    icon: narrow ? null : const Icon(Icons.fact_check_outlined),
+                  ),
                   ButtonSegment(
                     value: StockAction.remove,
-                    label: Text('Remove'),
-                    icon: Icon(Icons.indeterminate_check_box_outlined),
+                    label: Text(narrow ? 'Damage' : 'Damage / loss'),
+                    icon: narrow ? null : const Icon(Icons.report_outlined),
                   ),
                 ],
                 selected: {_action},
@@ -163,7 +176,7 @@ class _StockDialogState extends ConsumerState<_StockDialog> {
                   labelText: switch (_action) {
                     StockAction.receive => 'Quantity received',
                     StockAction.count => 'Counted on the shelf',
-                    StockAction.remove => 'Quantity to remove',
+                    StockAction.remove => 'Quantity damaged or lost',
                   },
                 ),
               ),
@@ -190,6 +203,7 @@ class _StockDialogState extends ConsumerState<_StockDialog> {
                 decoration: InputDecoration(
                   labelText: switch (_action) {
                     StockAction.receive => 'Supplier or invoice (optional)',
+                    StockAction.remove when _reason == 'Other' => 'What happened? (required)',
                     _ => 'Note (optional)',
                   },
                 ),
@@ -235,7 +249,7 @@ class _StockDialogState extends ConsumerState<_StockDialog> {
                         : Text(switch (_action) {
                             StockAction.receive => 'Receive',
                             StockAction.count => 'Save count',
-                            StockAction.remove => 'Remove',
+                            StockAction.remove => 'Record loss',
                           }),
                   ),
                 ],

@@ -11,7 +11,9 @@ import 'stock_providers.dart';
 
 /// On-hand stock at the store, filterable to low and out-of-stock products.
 class StockPage extends ConsumerStatefulWidget {
-  const StockPage({super.key});
+  const StockPage({super.key, this.initialFilter = StockFilter.all});
+
+  final StockFilter initialFilter;
 
   @override
   ConsumerState<StockPage> createState() => _StockPageState();
@@ -21,7 +23,7 @@ class _StockPageState extends ConsumerState<StockPage> {
   final _search = TextEditingController();
   Timer? _debounce;
   String _query = '';
-  StockFilter _filter = StockFilter.all;
+  late StockFilter _filter = widget.initialFilter;
 
   @override
   void dispose() {
@@ -52,6 +54,11 @@ class _StockPageState extends ConsumerState<StockPage> {
           title: 'Stock',
           subtitle: location == null ? 'What’s on hand' : 'What’s on hand at $location',
           actions: [
+            OutlinedButton.icon(
+              onPressed: () => context.go('/stock/activity'),
+              icon: const Icon(Icons.history, size: 18),
+              label: const Text('Activity'),
+            ),
             if (canManage)
               FilledButton.icon(
                 onPressed: _receive,

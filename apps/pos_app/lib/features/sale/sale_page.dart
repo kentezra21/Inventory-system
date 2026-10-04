@@ -1,13 +1,19 @@
 import 'package:core/core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
+import '../today/today_page.dart';
 import 'cart.dart';
 import 'catalog.dart';
+import 'checkout_dialog.dart';
+import 'receipt_view.dart';
 
 /// The till: scan or tap items into the cart. On wide screens the product
 /// grid and the order sit side by side; on phones the order fills the screen
-/// and products open in a sheet. Checkout and offline mode come in later phases.
+/// and products open in a sheet. The scan box also takes product names: a
+/// single match is added, several open the product search. Offline mode comes
+/// in phase 6.
 class SalePage extends ConsumerStatefulWidget {
   const SalePage({super.key});
 
@@ -18,6 +24,13 @@ class SalePage extends ConsumerStatefulWidget {
 class _SalePageState extends ConsumerState<SalePage> {
   int _pending = 0;
   String? _lastAddedId;
+  final _search = TextEditingController();
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
 
   Future<void> _onBarcode(String code) async {
     setState(() => _pending++);
@@ -25,11 +38,38 @@ class _SalePageState extends ConsumerState<SalePage> {
     try {
       final product = await ref.read(productsApiProvider).byBarcode(code);
       if (product == null) {
-        _notify(messenger, 'Unknown barcode $code', error: true);
+        // Not a barcode: treat it as the start of a name, e.g. "mil".
+        if (RegExp(r'[A-Za-z]').hasMatch(code)) {
+          await _searchByName(code);
+        } else {
+          _notify(messenger, 'Unknown barcode $code', error: true);
+        }
       } else if (!product.active) {
         _notify(messenger, '${product.name} is not for sale', error: true);
       } else {
         _add(product);
+      }
+    } on ApiException catch (e) {
+      _notify(messenger, e.message, error: true);
+    } finally {
+      if (mounted) setState(() => _pending--);
+    }
+  }
+
+  /// Adds the only product matching [text], or shows the matches to pick from.
+  Future<void> _searchByName(String text) async {
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _pending++);
+    try {
+      final matches = (await ref.read(productsApiProvider).list(query: text)).where((p) => p.active).toList();
+      if (!mounted) return;
+      if (matches.isEmpty) {
+        _notify(messenger, 'No product matches “$text”', error: true);
+      } else if (matches.length == 1) {
+        _add(matches.single);
+      } else {
+        _search.text = text;
+        if (MediaQuery.sizeOf(context).width < 900) await _browse();
       }
     } on ApiException catch (e) {
       _notify(messenger, e.message, error: true);
@@ -49,6 +89,10 @@ class _SalePageState extends ConsumerState<SalePage> {
       ..hideCurrentSnackBar()
       ..showSnackBar(
         SnackBar(
+          // Keep clear of the Charge button: narrow on wide screens, and above
+          // the totals footer on phones.
+          width: MediaQuery.sizeOf(context).width >= 900 ? 440 : null,
+          margin: MediaQuery.sizeOf(context).width >= 900 ? null : const EdgeInsets.fromLTRB(16, 0, 16, 190),
           content: Row(
             children: [
               Icon(error ? Icons.error_outline : Icons.info_outline, color: scheme.onInverseSurface, size: 20),
@@ -60,10 +104,19 @@ class _SalePageState extends ConsumerState<SalePage> {
       );
   }
 
-  void _charge() => _notify(
-    ScaffoldMessenger.of(context),
-    'Checkout and payments arrive in the next phase. The cart is kept for now.',
-  );
+  Future<void> _charge() async {
+    final lines = ref.read(cartProvider);
+    final sale = await showCheckoutDialog(context, lines);
+    if (sale == null || !mounted) return;
+    final names = {for (final l in lines) l.product.id: l.product.name};
+    ref.read(cartProvider.notifier).clear();
+    setState(() => _lastAddedId = null);
+    // Stock and today's totals changed.
+    ref.invalidate(sellableProductsProvider);
+    ref.invalidate(daySummaryProvider);
+    ref.invalidate(daySalesProvider);
+    await showReceiptDialog(context, sale, productNames: names, closeLabel: 'New sale');
+  }
 
   Future<void> _browse() => showModalBottomSheet<void>(
     context: context,
@@ -72,6 +125,7 @@ class _SalePageState extends ConsumerState<SalePage> {
     builder: (sheetContext) => SizedBox(
       height: MediaQuery.sizeOf(sheetContext).height * 0.8,
       child: ProductPicker(
+        search: _search,
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
         onPick: (p) {
           _add(p);
@@ -93,10 +147,12 @@ class _SalePageState extends ConsumerState<SalePage> {
         children: [
           AppLogo(icon: Icons.point_of_sale_rounded, size: 30),
           SizedBox(width: 10),
-          Text('Point of Sale'),
+          Flexible(child: Text('Point of Sale', overflow: TextOverflow.ellipsis)),
         ],
       ),
       actions: [
+        const _TodayButton(),
+        const SizedBox(width: 8),
         if (user != null) _UserMenu(user: user, onLogout: () => ref.read(authControllerProvider.notifier).logout()),
         const SizedBox(width: 12),
       ],
@@ -114,9 +170,10 @@ class _SalePageState extends ConsumerState<SalePage> {
             Expanded(
               child: BarcodeInput(
                 onBarcode: _onBarcode,
+                onText: _searchByName,
                 padding: const EdgeInsets.fromLTRB(24, 24, 24, 12),
-                hintText: 'Scan, or type a barcode and press Enter',
-                child: ProductPicker(onPick: _add, padding: const EdgeInsets.fromLTRB(24, 0, 24, 24)),
+                hintText: 'Scan a barcode, or type a name and press Enter',
+                child: ProductPicker(onPick: _add, search: _search, padding: const EdgeInsets.fromLTRB(24, 0, 24, 24)),
               ),
             ),
             Container(
@@ -136,8 +193,9 @@ class _SalePageState extends ConsumerState<SalePage> {
       appBar: appBar,
       body: BarcodeInput(
         onBarcode: _onBarcode,
+        onText: _searchByName,
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-        hintText: 'Scan or type a barcode',
+        hintText: 'Scan, or type a name or barcode',
         child: _OrderPanel(lastAddedId: _lastAddedId, onCharge: _charge, onBrowse: _browse, compact: true),
       ),
     );
@@ -342,7 +400,10 @@ class _CartLineTile extends ConsumerWidget {
                   overflow: TextOverflow.ellipsis,
                 ),
                 Text(
-                  '${formatCents(line.product.priceCents)} each',
+                  line.product.trackStock
+                      ? '${formatCents(line.product.priceCents)} each · '
+                            '${formatQty(line.product.stockQty - line.qty)} left after sale'
+                      : '${formatCents(line.product.priceCents)} each',
                   style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant, fontFeatures: tabular),
                 ),
               ],
@@ -454,6 +515,28 @@ class _UserMenu extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Today's takings at a glance; opens the end-of-day view.
+class _TodayButton extends ConsumerWidget {
+  const _TodayButton();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final today = ref.watch(daySummaryProvider(DayRange.today())).value;
+    if (MediaQuery.sizeOf(context).width < 600) {
+      return IconButton(
+        tooltip: today == null ? 'End of day' : 'Today: ${formatCents(today.totalCents)}',
+        icon: const Icon(Icons.receipt_long_outlined),
+        onPressed: () => context.push('/today'),
+      );
+    }
+    return OutlinedButton.icon(
+      onPressed: () => context.push('/today'),
+      icon: const Icon(Icons.receipt_long_outlined, size: 18),
+      label: Text(today == null ? 'Today' : 'Today · ${formatCents(today.totalCents)}'),
     );
   }
 }

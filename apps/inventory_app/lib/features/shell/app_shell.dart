@@ -4,13 +4,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../ui/format.dart';
+import '../alerts/stock_alerts.dart';
 
 class _Dest {
-  const _Dest(this.path, this.label, this.icon, this.selectedIcon);
+  const _Dest(this.path, this.label, this.icon, this.selectedIcon, {this.badge = 0});
   final String path;
   final String label;
   final IconData icon;
   final IconData selectedIcon;
+
+  /// Count shown next to the item, e.g. products running low.
+  final int badge;
 }
 
 /// Responsive navigation: a sidebar on PC/tablet, a top bar plus bottom
@@ -24,11 +28,13 @@ class AppShell extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final user = ref.watch(authControllerProvider).value?.user;
+    final managed = user?.role.canViewDashboard ?? false;
+    final lowStock = managed ? ref.watch(stockAlertsProvider).length : 0;
     final dests = [
       if (user?.role.canViewDashboard ?? false)
         const _Dest('/dashboard', 'Dashboard', Icons.space_dashboard_outlined, Icons.space_dashboard),
       const _Dest('/products', 'Products', Icons.inventory_2_outlined, Icons.inventory_2),
-      const _Dest('/stock', 'Stock', Icons.warehouse_outlined, Icons.warehouse),
+      _Dest('/stock', 'Stock', Icons.warehouse_outlined, Icons.warehouse, badge: lowStock),
       const _Dest('/scan', 'Scan', Icons.qr_code_scanner_outlined, Icons.qr_code_scanner),
     ];
     final index = dests.indexWhere((d) => location.startsWith(d.path)).clamp(0, dests.length - 1);
@@ -36,37 +42,49 @@ class AppShell extends ConsumerWidget {
     void logout() => ref.read(authControllerProvider.notifier).logout();
 
     if (MediaQuery.sizeOf(context).width >= 900) {
-      return Scaffold(
-        body: Row(
-          children: [
-            _Sidebar(dests: dests, index: index, onSelect: go, user: user, onLogout: logout),
-            Expanded(child: child),
-          ],
+      return StockAlertListener(
+        child: Scaffold(
+          body: Row(
+            children: [
+              _Sidebar(dests: dests, index: index, onSelect: go, user: user, onLogout: logout),
+              Expanded(child: child),
+            ],
+          ),
         ),
       );
     }
-    return Scaffold(
-      appBar: AppBar(
-        titleSpacing: 16,
-        title: const Row(children: [AppLogo(size: 28), SizedBox(width: 10), Text('Inventory')]),
-        actions: [
-          if (user != null) _UserMenu(user: user, onLogout: logout),
-          const SizedBox(width: 8),
-        ],
-        bottom: const PreferredSize(preferredSize: Size.fromHeight(1), child: Divider()),
-      ),
-      body: child,
-      bottomNavigationBar: DecoratedBox(
-        decoration: BoxDecoration(
-          border: Border(top: BorderSide(color: Theme.of(context).dividerTheme.color!)),
-        ),
-        child: NavigationBar(
-          selectedIndex: index,
-          onDestinationSelected: go,
-          destinations: [
-            for (final d in dests)
-              NavigationDestination(icon: Icon(d.icon), selectedIcon: Icon(d.selectedIcon), label: d.label),
+    return StockAlertListener(
+      child: Scaffold(
+        appBar: AppBar(
+          titleSpacing: 16,
+          title: const Row(children: [AppLogo(size: 28), SizedBox(width: 10), Text('Inventory')]),
+          actions: [
+            if (user != null) _UserMenu(user: user, onLogout: logout),
+            const SizedBox(width: 8),
           ],
+          bottom: const PreferredSize(preferredSize: Size.fromHeight(1), child: Divider()),
+        ),
+        body: child,
+        bottomNavigationBar: DecoratedBox(
+          decoration: BoxDecoration(
+            border: Border(top: BorderSide(color: Theme.of(context).dividerTheme.color!)),
+          ),
+          child: NavigationBar(
+            selectedIndex: index,
+            onDestinationSelected: go,
+            destinations: [
+              for (final d in dests)
+                NavigationDestination(
+                  icon: Badge(isLabelVisible: d.badge > 0, label: Text('${d.badge}'), child: Icon(d.icon)),
+                  selectedIcon: Badge(
+                    isLabelVisible: d.badge > 0,
+                    label: Text('${d.badge}'),
+                    child: Icon(d.selectedIcon),
+                  ),
+                  label: d.label,
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -159,6 +177,13 @@ class _NavItem extends StatelessWidget {
                     fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
                   ),
                 ),
+                if (dest.badge > 0) ...[
+                  const Spacer(),
+                  Tooltip(
+                    message: '${dest.badge} low on stock',
+                    child: StatusPill('${dest.badge}', tone: PillTone.warning),
+                  ),
+                ],
               ],
             ),
           ),

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'features/sale/sale_page.dart';
+import 'features/today/today_page.dart';
 
 final routerProvider = Provider<GoRouter>((ref) {
   // Re-run redirects whenever the auth state changes (login, logout, expiry).
@@ -41,6 +42,7 @@ final routerProvider = Provider<GoRouter>((ref) {
         ),
       ),
       GoRoute(path: '/', builder: (_, _) => const SalePage()),
+      GoRoute(path: '/today', builder: (_, _) => const TodayPage()),
     ],
   );
 });

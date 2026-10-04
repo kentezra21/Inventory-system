@@ -48,11 +48,15 @@ type ListParams struct {
 	Offset int
 }
 
+// List searches by name (contains, with name-prefix matches first so typing the
+// first few letters finds the product), exact SKU or exact barcode.
 func (s *Store) List(ctx context.Context, lp ListParams) ([]Product, error) {
 	rows, err := s.pool.Query(ctx, selectProduct+`
 		AND ($1 = '' OR lower(p.name) LIKE '%' || lower($1) || '%' OR lower(p.sku) = lower($1)
 		     OR EXISTS (SELECT 1 FROM product_barcodes x WHERE x.product_id = p.id AND x.barcode = $1))`+
-		groupProduct+` ORDER BY lower(p.name) LIMIT $2 OFFSET $3`,
+		groupProduct+`
+		ORDER BY ($1 <> '' AND lower(p.name) LIKE lower($1) || '%') DESC, lower(p.name)
+		LIMIT $2 OFFSET $3`,
 		lp.Query, lp.Limit, lp.Offset)
 	if err != nil {
 		return nil, err

@@ -8,12 +8,13 @@ and by owners/managers for the sales dashboard.
 | Route | Who | Status |
 |---|---|---|
 | `/login` | everyone | done (shared `LoginPage`) |
-| `/dashboard` | owner, admin, manager. This is their home screen. | Catalog and stock health (low stock, missing barcodes, margins). Live sales → phase 7 ([dashboard.md](dashboard.md)) |
+| `/dashboard` | owner, admin, manager. This is their home screen. | Today's sales vs yesterday, transactions, stock value (cost and retail), low stock; 14-day sales chart; top sellers; *Running out soon* forecast with suggested orders; catalog health. Refreshes every minute. |
 | `/products` | everyone | Searchable catalog with stats; table on wide screens, list on phones |
 | `/products/:id` | everyone (edits: catalog roles) | Prices, stock card (Receive / Count / Remove + recent movements), barcodes, details |
 | `/products/new?barcode=`, `/products/:id/edit` | catalog roles | Create / edit form, incl. reorder level |
 | `/stock` | everyone (updates: catalog roles) | On hand per product, filter All / Low / Out, quick update per row |
 | `/stock/receive` | catalog roles | Receive a delivery: scan items (each scan adds one), edit quantities, save as one batch |
+| `/stock/activity` | everyone | Everything recorded against stock (received, sold, damage & loss, counts), who recorded it and when |
 | `/scan` | everyone. This is the home screen for other roles. | Scan → product card with on-hand, or *Create product* for unknown barcodes |
 
 ## Layout
@@ -33,3 +34,21 @@ lib/
     scan/            ScanPage
   ui/                small app-specific helpers (formatting, stock pill)
 ```
+
+## Low-stock alerts
+For owners, admins and managers, `StockAlertListener` (in the shell) checks `GET /inventory/levels?status=low` every
+30 seconds while the app is open:
+- The first check after signing in summarises what's already low; later checks announce each product that newly drops
+  to low, or from low to out (for example after POS sales).
+- **Every platform:** an in-app snackbar with a *View* button (opens Stock filtered to low), and a count badge on the
+  Stock menu item.
+- **Android and iOS:** also a system notification (`flutter_local_notifications`, channel “Stock alerts”). Android asks
+  for notification permission on the first alert.
+- These are local notifications, raised while the app is running or recently backgrounded. Alerts while the app is fully
+  closed need push messaging (Firebase Cloud Messaging), which needs a Firebase project; the `SystemNotifier`
+  interface is where that plugs in.
+
+## Damage and loss
+*Damage / loss* (product page, stock list, or *Update stock* on a scan result) takes a quantity and a reason (Damaged,
+Broken, Expired, Lost or stolen, Used in store, Other). *Other* requires a note. The reason is stored as the movement
+note and shows in Activity.

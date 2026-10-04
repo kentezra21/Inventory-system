@@ -1,0 +1,220 @@
+package sales
+
+import (
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+
+	"github.com/kentezra21/inventory-system/backend/internal/auth"
+	"github.com/kentezra21/inventory-system/backend/internal/httpx"
+)
+
+type Handler struct {
+	store *Store
+	now   func() time.Time
+}
+
+func NewHandler(store *Store) *Handler { return &Handler{store: store, now: time.Now} }
+
+func principal(r *http.Request) (auth.Principal, error) {
+	p, ok := auth.PrincipalFrom(r.Context())
+	if !ok {
+		return p, httpx.Unauthorized("not authenticated")
+	}
+	return p, nil
+}
+
+// canSeeAll reports whether the caller may see every cashier's sales and
+// costs. Cashiers only see their own sales.
+func canSeeAll(role auth.Role) bool {
+	return role == auth.RoleOwner || role == auth.RoleAdmin || role == auth.RoleManager
+}
+
+func (h *Handler) Create(w http.ResponseWriter, r *http.Request) error {
+	p, err := principal(r)
+	if err != nil {
+		return err
+	}
+	var in CreateInput
+	if err := httpx.Decode(r, &in); err != nil {
+		return err
+	}
+	if err := in.Normalize(h.now()); err != nil {
+		return err
+	}
+	sale, err := h.store.Create(r.Context(), p.UserID, in)
+	if err != nil {
+		return err
+	}
+	status := http.StatusCreated
+	if sale.Duplicate {
+		status = http.StatusOK
+	}
+	return httpx.JSON(w, status, sale)
+}
+
+func (h *Handler) Get(w http.ResponseWriter, r *http.Request) error {
+	p, err := principal(r)
+	if err != nil {
+		return err
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		return httpx.BadRequest("invalid sale id")
+	}
+	sale, err := h.store.Get(r.Context(), id)
+	if err != nil {
+		return err
+	}
+	if !canSeeAll(p.Role) && sale.CashierID != p.UserID {
+		return httpx.NotFound("sale not found")
+	}
+	return httpx.JSON(w, http.StatusOK, sale)
+}
+
+// scope reads from/to and limits cashiers to their own sales.
+func (h *Handler) scope(r *http.Request) (Range, auth.Principal, error) {
+	p, err := principal(r)
+	if err != nil {
+		return Range{}, p, err
+	}
+	rg, err := parseRange(r, h.now())
+	if err != nil {
+		return rg, p, err
+	}
+	if canSeeAll(p.Role) {
+		if raw := r.URL.Query().Get("cashier_id"); raw != "" {
+			id, err := uuid.Parse(raw)
+			if err != nil {
+				return rg, p, httpx.BadRequest("invalid cashier_id")
+			}
+			rg.CashierID = &id
+		}
+	} else {
+		rg.CashierID = &p.UserID
+	}
+	return rg, p, nil
+}
+
+func (h *Handler) List(w http.ResponseWriter, r *http.Request) error {
+	rg, _, err := h.scope(r)
+	if err != nil {
+		return err
+	}
+	limit, err := intParam(r, "limit", 50, 1, 200)
+	if err != nil {
+		return err
+	}
+	items, err := h.store.List(r.Context(), rg, limit)
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (h *Handler) Summary(w http.ResponseWriter, r *http.Request) error {
+	rg, p, err := h.scope(r)
+	if err != nil {
+		return err
+	}
+	sum, err := h.store.Summary(r.Context(), rg, canSeeAll(p.Role))
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, sum)
+}
+
+// Reports (owner, admin, manager) ------------------------------------------
+
+func (h *Handler) Daily(w http.ResponseWriter, r *http.Request) error {
+	days, err := intParam(r, "days", 14, 1, 366)
+	if err != nil {
+		return err
+	}
+	offset, err := intParam(r, "utc_offset", 0, -14*60, 14*60)
+	if err != nil {
+		return err
+	}
+	items, err := h.store.Daily(r.Context(), days, offset, h.now())
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (h *Handler) TopProducts(w http.ResponseWriter, r *http.Request) error {
+	rg, err := parseRange(r, h.now())
+	if err != nil {
+		return err
+	}
+	limit, err := intParam(r, "limit", 10, 1, 100)
+	if err != nil {
+		return err
+	}
+	items, err := h.store.TopProducts(r.Context(), rg, limit)
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (h *Handler) StockValue(w http.ResponseWriter, r *http.Request) error {
+	v, err := h.store.StockValue(r.Context())
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, v)
+}
+
+func (h *Handler) Forecast(w http.ResponseWriter, r *http.Request) error {
+	window, err := intParam(r, "days", 28, 1, 365)
+	if err != nil {
+		return err
+	}
+	cover, err := intParam(r, "cover", 14, 1, 365)
+	if err != nil {
+		return err
+	}
+	items, err := h.store.Forecast(r.Context(), window, cover, h.now())
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, map[string]any{"items": items, "window_days": window, "cover_days": cover})
+}
+
+// parseRange reads from/to (RFC 3339). Defaults to the last 24 hours.
+func parseRange(r *http.Request, now time.Time) (Range, error) {
+	q := r.URL.Query()
+	rg := Range{From: now.Add(-24 * time.Hour), To: now.Add(time.Minute)}
+	for _, f := range []struct {
+		name string
+		dst  *time.Time
+	}{{"from", &rg.From}, {"to", &rg.To}} {
+		if raw := q.Get(f.name); raw != "" {
+			t, err := time.Parse(time.RFC3339, raw)
+			if err != nil {
+				return rg, httpx.BadRequest(f.name + " must be an RFC 3339 time")
+			}
+			*f.dst = t
+		}
+	}
+	if !rg.To.After(rg.From) {
+		return rg, httpx.BadRequest("to must be after from")
+	}
+	return rg, nil
+}
+
+func intParam(r *http.Request, name string, fallback, lo, hi int) (int, error) {
+	raw := r.URL.Query().Get(name)
+	if raw == "" {
+		return fallback, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < lo || n > hi {
+		return 0, httpx.BadRequest(name + " must be between " + strconv.Itoa(lo) + " and " + strconv.Itoa(hi))
+	}
+	return n, nil
+}

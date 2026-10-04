@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -20,12 +21,15 @@ class DemoBackend implements HttpClientAdapter {
       final opening = (p['opening'] as num).toDouble();
       if (opening > 0) _move(product['id'] as String, 'receive', opening, 'Opening stock', 'owner');
     }
+    _seedSalesHistory();
   }
 
   final Duration latency;
   final _products = <String, Map<String, dynamic>>{};
   final _barcodes = <String, String>{}; // barcode → product id
   final _movements = <Map<String, dynamic>>[]; // oldest first
+  final _sales = <Map<String, dynamic>>[]; // oldest first; created_at kept as DateTime
+  var _receiptNo = 1000;
   var _nextId = 1;
 
   static const _location = {'id': 'demo-loc-1', 'name': 'Main Store', 'kind': 'store'};
@@ -62,6 +66,42 @@ class DemoBackend implements HttpClientAdapter {
     if (path == '/inventory/movements') {
       if (method == 'GET') return _history(options.uri.queryParameters);
       if (method == 'POST') return role == 'cashier' ? _forbidden() : _record(body, role);
+    }
+
+    if (segments.isNotEmpty && segments.first == 'sales') {
+      if (role == 'stock_clerk') return _forbidden();
+      final q = options.uri.queryParameters;
+      final mine = role == 'cashier' ? 'demo-$role' : null;
+      switch ((method, segments.length)) {
+        case ('POST', 1):
+          return _sell(body, role);
+        case ('GET', 1):
+          return _json(200, {
+            'items': [
+              for (final x in _salesIn(q, mine).toList().reversed.take(int.tryParse(q['limit'] ?? '') ?? 50))
+                _saleJson(x, withLines: false),
+            ],
+          });
+        case ('GET', 2) when segments[1] == 'summary':
+          return _json(200, _summary(_salesIn(q, mine), withCost: mine == null));
+        case ('GET', 2):
+          final x = _sales.where((x) => x['id'] == segments[1] && (mine == null || x['cashier_id'] == mine));
+          return x.isEmpty ? _error(404, 'not_found', 'sale not found') : _json(200, _saleJson(x.first));
+      }
+    }
+    if (segments.isNotEmpty && segments.first == 'reports') {
+      if (role == 'stock_clerk' || role == 'cashier') return _forbidden();
+      final q = options.uri.queryParameters;
+      switch (segments.elementAtOrNull(1)) {
+        case 'daily':
+          return _daily(int.tryParse(q['days'] ?? '') ?? 14, int.tryParse(q['utc_offset'] ?? '') ?? 0);
+        case 'top-products':
+          return _top(_salesIn(q, null), int.tryParse(q['limit'] ?? '') ?? 10);
+        case 'stock-value':
+          return _stockValue();
+        case 'forecast':
+          return _forecast(int.tryParse(q['days'] ?? '') ?? 28, int.tryParse(q['cover'] ?? '') ?? 14);
+      }
     }
 
     if (segments.isNotEmpty && segments.first == 'products') {
@@ -154,7 +194,12 @@ class DemoBackend implements HttpClientAdapter {
                   (p['barcodes'] as List).contains(query['q']),
             )
             .toList()
-          ..sort((a, b) => (a['name'] as String).toLowerCase().compareTo((b['name'] as String).toLowerCase()));
+          ..sort((a, b) {
+            final pa = q.isNotEmpty && (a['name'] as String).toLowerCase().startsWith(q);
+            final pb = q.isNotEmpty && (b['name'] as String).toLowerCase().startsWith(q);
+            if (pa != pb) return pa ? -1 : 1;
+            return (a['name'] as String).toLowerCase().compareTo((b['name'] as String).toLowerCase());
+          });
     return _json(200, {'items': items.skip(offset).take(limit).toList()});
   }
 
@@ -339,6 +384,301 @@ class DemoBackend implements HttpClientAdapter {
     return _json(200, {
       'items': _movements.reversed.where((m) => id == null || m['product_id'] == id).take(limit).toList(),
     });
+  }
+
+  // Sales -------------------------------------------------------------------
+
+  /// Two weeks of plausible past sales so charts and forecasts have data.
+  /// They don't touch stock: opening stock is what's left after them.
+  void _seedSalesHistory() {
+    final rng = Random(7);
+    final products = _products.values.where((p) => p['active'] == true).toList();
+    final today = DateTime.now();
+    for (var d = 13; d >= 1; d--) {
+      final day = DateTime(today.year, today.month, today.day).subtract(Duration(days: d));
+      final count = 6 + rng.nextInt(9) + (day.weekday >= DateTime.friday ? 4 : 0);
+      for (var i = 0; i < count; i++) {
+        final at = day.add(Duration(hours: 8 + rng.nextInt(11), minutes: rng.nextInt(60)));
+        final lines = <Map<String, dynamic>>[];
+        for (final p in (products.toList()..shuffle(rng)).take(1 + rng.nextInt(3))) {
+          lines.add(_line(p, (1 + rng.nextInt(3)).toDouble()));
+        }
+        final gross = lines.fold<int>(0, (a, l) => a + (l['line_total_cents'] as int));
+        final discount = rng.nextInt(10) == 0 ? (gross * 0.05).round() : 0;
+        _storeSale(
+          clientId: 'seed-$d-$i',
+          lines: lines,
+          discount: discount,
+          payments: [
+            {
+              'method': ['cash', 'cash', 'mobile', 'card'][rng.nextInt(4)],
+              'amount_cents': gross - discount,
+              'reference': '',
+            },
+          ],
+          role: rng.nextBool() ? 'cashier' : 'manager',
+          at: at.toUtc(),
+        );
+      }
+    }
+  }
+
+  Map<String, dynamic> _line(Map<String, dynamic> p, double qty) => {
+    'product_id': p['id'],
+    'name': p['name'],
+    'qty': qty,
+    'unit_price_cents': p['price_cents'],
+    'unit_cost_cents': p['cost_cents'],
+    'tax_rate_bp': p['tax_rate_bp'],
+    'line_total_cents': ((p['price_cents'] as int) * qty).round(),
+  };
+
+  Map<String, dynamic> _storeSale({
+    required String clientId,
+    required List<Map<String, dynamic>> lines,
+    required int discount,
+    required List<Map<String, dynamic>> payments,
+    required String role,
+    required DateTime at,
+  }) {
+    final gross = lines.fold<int>(0, (a, l) => a + (l['line_total_cents'] as int));
+    final total = gross - discount;
+    var tax = 0, remaining = discount;
+    for (final (i, l) in lines.indexed) {
+      final lt = l['line_total_cents'] as int;
+      final share = gross == 0 ? 0 : (i == lines.length - 1 ? remaining : (discount * lt / gross).round());
+      if (i != lines.length - 1) remaining -= share;
+      final bp = l['tax_rate_bp'] as int;
+      tax += ((lt - share) * bp / (10000 + bp)).round();
+    }
+    final user = _user(role);
+    final sale = <String, dynamic>{
+      'id': 'demo-s${_sales.length + 1}',
+      'client_sale_id': clientId,
+      'receipt_no': ++_receiptNo,
+      'location_id': _location['id'],
+      'cashier_id': user['id'],
+      'cashier_name': user['name'],
+      'subtotal_cents': total - tax,
+      'tax_cents': tax,
+      'discount_cents': discount,
+      'total_cents': total,
+      'status': 'completed',
+      'needs_review': false,
+      'created_at': at,
+      'item_count': lines.fold<double>(0, (a, l) => a + (l['qty'] as double)),
+      'items': lines,
+      'payments': payments,
+    };
+    _sales.add(sale);
+    return sale;
+  }
+
+  Map<String, dynamic> _saleJson(Map<String, dynamic> x, {bool withLines = true}) => {
+    ...x,
+    'created_at': (x['created_at'] as DateTime).toIso8601String(),
+    'items': withLines ? x['items'] : const [],
+    'payments': withLines ? x['payments'] : const [],
+  };
+
+  ResponseBody _sell(Map<String, dynamic> body, String role) {
+    final clientId = body['client_sale_id']?.toString() ?? '';
+    if (clientId.isEmpty) return _error(400, 'bad_request', 'client_sale_id is required');
+    final existing = _sales.where((x) => x['client_sale_id'] == clientId);
+    if (existing.isNotEmpty) return _json(200, {..._saleJson(existing.first), 'duplicate': true});
+
+    final qtyById = <String, double>{};
+    for (final it in ((body['items'] as List?) ?? const []).cast<Map<String, dynamic>>()) {
+      final q = (it['qty'] as num?)?.toDouble() ?? 0;
+      if (q <= 0) return _error(400, 'bad_request', 'item quantities must be greater than 0');
+      final id = it['product_id']?.toString() ?? '';
+      qtyById[id] = (qtyById[id] ?? 0) + q;
+    }
+    if (qtyById.isEmpty) return _error(400, 'bad_request', 'a sale needs between 1 and 500 items');
+    final lines = <Map<String, dynamic>>[];
+    for (final MapEntry(:key, :value) in qtyById.entries) {
+      final p = _products[key];
+      if (p == null) return _error(400, 'bad_request', 'product $key not found');
+      if (p['active'] != true) return _error(400, 'bad_request', '${p['name']} is not for sale');
+      lines.add(_line(p, value));
+    }
+    final gross = lines.fold<int>(0, (a, l) => a + (l['line_total_cents'] as int));
+    final discount = (body['discount_cents'] as num?)?.toInt() ?? 0;
+    if (discount < 0) return _error(400, 'bad_request', 'discount_cents cannot be negative');
+    if (discount > gross) return _error(400, 'bad_request', 'the discount is larger than the sale');
+    final total = gross - discount;
+
+    final pays = ((body['payments'] as List?) ?? const []).cast<Map<String, dynamic>>();
+    final paid = pays.fold<int>(0, (a, p) => a + ((p['amount_cents'] as num?)?.toInt() ?? 0));
+    final cash = pays
+        .where((p) => p['method'] == 'cash')
+        .fold<int>(0, (a, p) => a + (p['amount_cents'] as num).toInt());
+    if (paid < total) return _error(400, 'bad_request', "payments don't cover the total");
+    var change = paid - total;
+    if (change > cash) return _error(400, 'bad_request', 'only cash payments can exceed the total');
+    final changeDue = change;
+    final stored = <Map<String, dynamic>>[];
+    for (final p in pays) {
+      var amount = (p['amount_cents'] as num).toInt();
+      if (p['method'] == 'cash' && change > 0) {
+        final d = min(change, amount);
+        amount -= d;
+        change -= d;
+      }
+      if (amount > 0) stored.add({'method': p['method'], 'amount_cents': amount, 'reference': p['reference'] ?? ''});
+    }
+
+    final sale = _storeSale(
+      clientId: clientId,
+      lines: lines,
+      discount: discount,
+      payments: stored,
+      role: role,
+      at: DateTime.now().toUtc(),
+    );
+    final after = <Map<String, dynamic>>[];
+    for (final l in lines) {
+      final p = _products[l['product_id']]!;
+      if (p['track_stock'] != true) continue;
+      final m = _move(p['id'] as String, 'sale', -(l['qty'] as double), 'Receipt #${sale['receipt_no']}', role);
+      if ((m['qty_after'] as double) < 0) sale['needs_review'] = true;
+      after.add({'product_id': p['id'], 'qty': m['qty_after'], 'reorder_level': p['reorder_level']});
+    }
+    return _json(201, {..._saleJson(sale), 'change_cents': changeDue, 'stock_after': after});
+  }
+
+  Iterable<Map<String, dynamic>> _salesIn(Map<String, String> q, String? cashierId) {
+    final now = DateTime.now();
+    final from = DateTime.tryParse(q['from'] ?? '') ?? now.subtract(const Duration(days: 1));
+    final to = DateTime.tryParse(q['to'] ?? '') ?? now.add(const Duration(minutes: 1));
+    return _sales.where((x) {
+      final at = x['created_at'] as DateTime;
+      return !at.isBefore(from) && at.isBefore(to) && (cashierId == null || x['cashier_id'] == cashierId);
+    });
+  }
+
+  Map<String, dynamic> _summary(Iterable<Map<String, dynamic>> sales, {required bool withCost}) {
+    final byMethod = <String, (int, int)>{};
+    var cost = 0;
+    var items = 0.0;
+    for (final x in sales) {
+      for (final p in (x['payments'] as List).cast<Map<String, dynamic>>()) {
+        final (a, c) = byMethod[p['method']] ?? (0, 0);
+        byMethod[p['method'] as String] = (a + (p['amount_cents'] as int), c + 1);
+      }
+      for (final l in (x['items'] as List).cast<Map<String, dynamic>>()) {
+        cost += ((l['unit_cost_cents'] as int) * (l['qty'] as double)).round();
+        items += l['qty'] as double;
+      }
+    }
+    int sum(String k) => sales.fold<int>(0, (a, x) => a + (x[k] as int));
+    return {
+      'sale_count': sales.length,
+      'item_count': items,
+      'gross_cents': sum('total_cents') + sum('discount_cents'),
+      'discount_cents': sum('discount_cents'),
+      'total_cents': sum('total_cents'),
+      'tax_cents': sum('tax_cents'),
+      if (withCost) 'cost_cents': cost,
+      'by_method': [
+        for (final MapEntry(:key, :value) in byMethod.entries.toList()..sort((a, b) => b.value.$1 - a.value.$1))
+          {'method': key, 'amount_cents': value.$1, 'count': value.$2},
+      ],
+    };
+  }
+
+  ResponseBody _daily(int days, int offsetMinutes) {
+    final local = DateTime.now().toUtc().add(Duration(minutes: offsetMinutes));
+    final today = DateTime.utc(local.year, local.month, local.day);
+    String key(DateTime d) => d.toIso8601String().substring(0, 10);
+    final totals = <String, (int, int)>{};
+    for (final x in _sales) {
+      final k = key((x['created_at'] as DateTime).toUtc().add(Duration(minutes: offsetMinutes)));
+      final (t, c) = totals[k] ?? (0, 0);
+      totals[k] = (t + (x['total_cents'] as int), c + 1);
+    }
+    return _json(200, {
+      'items': [
+        for (var i = days - 1; i >= 0; i--)
+          () {
+            final k = key(today.subtract(Duration(days: i)));
+            final (t, c) = totals[k] ?? (0, 0);
+            return {'date': k, 'total_cents': t, 'sale_count': c};
+          }(),
+      ],
+    });
+  }
+
+  ResponseBody _top(Iterable<Map<String, dynamic>> sales, int limit) {
+    final byProduct = <String, (String, double, int)>{};
+    for (final x in sales) {
+      for (final l in (x['items'] as List).cast<Map<String, dynamic>>()) {
+        final (n, q, r) = byProduct[l['product_id']] ?? (l['name'] as String, 0.0, 0);
+        byProduct[l['product_id'] as String] = (n, q + (l['qty'] as double), r + (l['line_total_cents'] as int));
+      }
+    }
+    final rows = byProduct.entries.toList()..sort((a, b) => b.value.$3 - a.value.$3);
+    return _json(200, {
+      'items': [
+        for (final MapEntry(:key, :value) in rows.take(limit))
+          {'product_id': key, 'name': value.$1, 'qty': value.$2, 'revenue_cents': value.$3},
+      ],
+    });
+  }
+
+  ResponseBody _stockValue() {
+    var cost = 0, retail = 0, products = 0;
+    var units = 0.0;
+    for (final p in _products.values.where((p) => p['active'] == true && p['track_stock'] == true)) {
+      final q = max(0.0, (p['stock_qty'] as num).toDouble());
+      if (q > 0) products++;
+      units += q;
+      cost += ((p['cost_cents'] as int) * q).round();
+      retail += ((p['price_cents'] as int) * q).round();
+    }
+    return _json(200, {'cost_cents': cost, 'retail_cents': retail, 'units': units, 'products': products});
+  }
+
+  ResponseBody _forecast(int window, int cover) {
+    final since = DateTime.now().toUtc().subtract(Duration(days: window));
+    final sold = <String, double>{};
+    for (final x in _sales.where((x) => (x['created_at'] as DateTime).isAfter(since))) {
+      for (final l in (x['items'] as List).cast<Map<String, dynamic>>()) {
+        sold[l['product_id'] as String] = (sold[l['product_id']] ?? 0) + (l['qty'] as double);
+      }
+    }
+    final items = [
+      for (final p in _products.values.where((p) => p['active'] == true && p['track_stock'] == true))
+        () {
+          final qty = (p['stock_qty'] as num).toDouble();
+          final reorder = (p['reorder_level'] as num).toDouble();
+          final avg = ((sold[p['id']] ?? 0) / window * 1000).round() / 1000;
+          final left = avg > 0 ? (max(0.0, qty) / avg * 10).round() / 10 : null;
+          return {
+            'product_id': p['id'],
+            'name': p['name'],
+            'sku': p['sku'],
+            'qty': qty,
+            'reorder_level': reorder,
+            'sold_in_window': sold[p['id']] ?? 0.0,
+            'avg_daily': avg,
+            'days_left': left,
+            'stockout_date': left == null
+                ? null
+                : DateTime.now().add(Duration(minutes: (left * 24 * 60).round())).toIso8601String().substring(0, 10),
+            'suggested_order': max(0.0, (avg * cover + reorder - qty).ceilToDouble()),
+          };
+        }(),
+    ];
+    (int, double) rank(Map<String, dynamic> f) => f['days_left'] != null
+        ? (0, f['days_left'] as double)
+        : ((f['qty'] as double) <= (f['reorder_level'] as double) ? (1, f['qty'] as double) : (2, 0));
+    items.sort((a, b) {
+      final (ga, va) = rank(a);
+      final (gb, vb) = rank(b);
+      return ga != gb ? ga - gb : (va != vb ? va.compareTo(vb) : (a['name'] as String).compareTo(b['name'] as String));
+    });
+    return _json(200, {'items': items, 'window_days': window, 'cover_days': cover});
   }
 
   // Responses ---------------------------------------------------------------

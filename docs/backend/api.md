@@ -30,6 +30,27 @@ The full contract is [`backend/api/openapi.yaml`](../../backend/api/openapi.yaml
 | `GET /api/v1/inventory/movements?product_id=&limit=` | any | Ledger history, newest first, with `qty_after` running totals |
 | `POST /api/v1/inventory/movements` | owner, admin, manager, stock_clerk | Receive or adjust stock for many products **atomically** |
 
+| `POST /api/v1/sales` | owner, admin, manager, cashier | Record a sale (idempotent on `client_sale_id`); deducts stock |
+| `GET /api/v1/sales?from=&to=&limit=` | selling roles | Sale headers, newest first. Cashiers see only their own. |
+| `GET /api/v1/sales/summary?from=&to=` | selling roles | End-of-day totals, discounts, takings by payment method (cost for managers) |
+| `GET /api/v1/sales/{id}` | selling roles | One sale with lines and payments (a receipt) |
+| `GET /api/v1/reports/daily?days=&utc_offset=` | owner, admin, manager | Revenue per day, grouped by the shop's clock |
+| `GET /api/v1/reports/top-products?from=&to=&limit=` | owner, admin, manager | Best sellers by revenue |
+| `GET /api/v1/reports/stock-value` | owner, admin, manager | Stock on hand valued at cost and at shelf price |
+| `GET /api/v1/reports/forecast?days=&cover=` | owner, admin, manager | Sales rate, days of stock left, stock-out date and suggested order per product |
+
+Product search puts names that **start with** the text first, so typing the first few letters finds a product.
+
+### Recording a sale
+```json
+{"client_sale_id": "7b0e…", "discount_cents": 7100,
+ "items": [{"product_id": "…", "qty": 2}],
+ "payments": [{"method": "cash", "amount_cents": 100000}]}
+```
+Prices come from the catalog (tax-inclusive). The discount is spread over the lines by value and tax is worked out on
+what was paid. Only cash may exceed the total; the response carries `change_cents`, the receipt number and `stock_after`.
+Stock may go below zero (the goods were on the counter); such sales are flagged `needs_review`.
+
 Products also carry `reorder_level` (low at or below it; `0` = off) and `stock_qty` (on hand across locations).
 
 ### Recording stock
@@ -43,7 +64,6 @@ server works out the delta, and records a zero-delta row when it matches). Quant
 would leave any product below zero, or touches a product that doesn't track stock, is rejected as a whole (400).
 
 ## Planned
-- Sales: `POST /sales`, `GET /sales`
 - Sync: `GET /sync/catalog?since=`, `POST /sync/sales` ([sync.md](sync.md))
 - Reports & live events: `/reports/*`, `GET /events/stream` ([reports-and-events.md](reports-and-events.md))
 

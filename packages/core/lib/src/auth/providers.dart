@@ -7,6 +7,7 @@ import '../api/api_client.dart';
 import '../api/auth_api.dart';
 import '../api/inventory_api.dart';
 import '../api/products_api.dart';
+import '../api/sales_api.dart';
 import '../config.dart';
 import '../demo/demo_backend.dart';
 import '../models/auth_session.dart';
@@ -44,6 +45,10 @@ final authApiProvider = Provider<AuthApi>((ref) => AuthApi(ref.watch(apiClientPr
 final productsApiProvider = Provider<ProductsApi>((ref) => ProductsApi(ref.watch(apiClientProvider).dio));
 
 final inventoryApiProvider = Provider<InventoryApi>((ref) => InventoryApi(ref.watch(apiClientProvider).dio));
+
+final salesApiProvider = Provider<SalesApi>((ref) => SalesApi(ref.watch(apiClientProvider).dio));
+
+final reportsApiProvider = Provider<ReportsApi>((ref) => ReportsApi(ref.watch(apiClientProvider).dio));
 
 /// The signed-in session, or null when logged out.
 final authControllerProvider = AsyncNotifierProvider<AuthController, AuthSession?>(AuthController.new);

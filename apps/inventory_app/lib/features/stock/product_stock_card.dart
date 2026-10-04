@@ -78,8 +78,8 @@ class ProductStockCard extends ConsumerWidget {
                       ),
                       OutlinedButton.icon(
                         onPressed: product.stockQty > 0 ? () => update(StockAction.remove) : null,
-                        icon: const Icon(Icons.indeterminate_check_box_outlined, size: 18),
-                        label: const Text('Remove'),
+                        icon: const Icon(Icons.report_outlined, size: 18),
+                        label: const Text('Damage / loss'),
                       ),
                     ],
                   ),
@@ -97,7 +97,7 @@ class ProductStockCard extends ConsumerWidget {
               children: [
                 for (final (i, m) in value.indexed) ...[
                   if (i > 0) const Divider(indent: 20, endIndent: 20),
-                  _MovementRow(movement: m),
+                  MovementRow(movement: m),
                 ],
                 const SizedBox(height: 8),
               ],
@@ -117,10 +117,13 @@ class ProductStockCard extends ConsumerWidget {
   }
 }
 
-class _MovementRow extends StatelessWidget {
-  const _MovementRow({required this.movement});
+/// One ledger row: what happened, who recorded it, the change and the
+/// quantity after.
+class MovementRow extends StatelessWidget {
+  const MovementRow({super.key, required this.movement, this.showProduct = false});
 
   final StockMovement movement;
+  final bool showProduct;
 
   static String _when(DateTime d) {
     const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -164,7 +167,11 @@ class _MovementRow extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(m.note.isEmpty ? label : '$label · ${m.note}', style: theme.textTheme.titleSmall),
+                if (showProduct) Text(m.productName, style: theme.textTheme.titleSmall),
+                Text(
+                  m.note.isEmpty ? label : '$label · ${m.note}',
+                  style: showProduct ? theme.textTheme.bodyMedium : theme.textTheme.titleSmall,
+                ),
                 Text(who, style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
               ],
             ),

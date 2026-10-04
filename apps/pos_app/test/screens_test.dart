@@ -68,6 +68,36 @@ void main() {
         final lines = c.read(cartProvider);
         expect(lines.map((l) => (l.product.sku, l.qty)), [('MILK-500', 2), ('SOAP-175', 1)]);
         expect(find.text('Charge ${formatCents(cartTotalCents(lines))}'), findsOneWidget);
+
+        // Typing the first letters of a name adds the only match.
+        await scan(tester, 'sug');
+        expect(c.read(cartProvider).map((l) => l.product.sku), contains('SUGAR-1KG'));
+
+        // Checkout with 10% off, paid in exact cash: 405.00 − 40.50.
+        await tester.tap(find.textContaining('Charge'));
+        await settle(tester);
+        await tester.tap(find.text('Percent'));
+        await settle(tester);
+        await tester.enterText(find.widgetWithText(TextField, 'Discount %'), '10');
+        await settle(tester);
+        await tester.tap(find.text('Exact'));
+        await settle(tester);
+        await tester.tap(find.textContaining('Complete'));
+        await settle(tester);
+        expect(find.text('Sale complete'), findsOneWidget);
+        expect(find.text('364.50'), findsWidgets);
+        await tester.tap(find.text('New sale'));
+        await settle(tester);
+        expect(find.text('No items yet'), findsOneWidget);
+
+        final milkNow = await tester.runAsync(() => c.read(productsApiProvider).byBarcode(milk));
+        expect(milkNow!.stockQty, 34, reason: 'the sale took 2 milk off stock');
+
+        await tester.tap(find.byIcon(Icons.receipt_long_outlined));
+        await settle(tester);
+        expect(find.text('End of day'), findsOneWidget);
+        expect(find.text('364.50'), findsWidgets);
+        expect(find.text('40.50'), findsOneWidget);
       });
     }
   }

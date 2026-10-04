@@ -18,6 +18,7 @@ class BarcodeInput extends StatefulWidget {
     this.enabled = true,
     this.hintText = 'Scan or type a barcode',
     this.padding = const EdgeInsets.all(12),
+    this.onText,
   });
 
   final ValueChanged<String> onBarcode;
@@ -25,6 +26,10 @@ class BarcodeInput extends StatefulWidget {
   final bool enabled;
   final String hintText;
   final EdgeInsetsGeometry padding;
+
+  /// Called with typed text that can't be a barcode (for example a product
+  /// name with spaces), so screens can search by name instead.
+  final ValueChanged<String>? onText;
 
   @override
   State<BarcodeInput> createState() => _BarcodeInputState();
@@ -44,7 +49,11 @@ class _BarcodeInputState extends State<BarcodeInput> {
   void _emit(String raw) {
     final code = normalizeBarcode(raw);
     _controller.clear();
-    if (code != null) widget.onBarcode(code);
+    if (code != null) {
+      widget.onBarcode(code);
+    } else if (raw.trim().isNotEmpty) {
+      widget.onText?.call(raw.trim());
+    }
   }
 
   Future<void> _openCamera() async {
