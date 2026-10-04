@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../data/sync.dart';
+import '../sync/sync_indicator.dart';
 import '../today/today_page.dart';
 import 'cart.dart';
 import 'catalog.dart';
@@ -12,8 +14,8 @@ import 'receipt_view.dart';
 /// The till: scan or tap items into the cart. On wide screens the product
 /// grid and the order sit side by side; on phones the order fills the screen
 /// and products open in a sheet. The scan box also takes product names: a
-/// single match is added, several open the product search. Offline mode comes
-/// in phase 6.
+/// single match is added, several open the product search. Everything here
+/// reads the till's local catalog, so selling carries on offline.
 class SalePage extends ConsumerStatefulWidget {
   const SalePage({super.key});
 
@@ -36,21 +38,24 @@ class _SalePageState extends ConsumerState<SalePage> {
     setState(() => _pending++);
     final messenger = ScaffoldMessenger.of(context);
     try {
-      final product = await ref.read(productsApiProvider).byBarcode(code);
+      final product =
+          await ref.read(localDbProvider).byBarcode(code) ??
+          // Maybe added since the last sync.
+          await ref.read(syncProvider.notifier).lookUpOnline(code);
+      if (!mounted) return;
       if (product == null) {
         // Not a barcode: treat it as the start of a name, e.g. "mil".
         if (RegExp(r'[A-Za-z]').hasMatch(code)) {
           await _searchByName(code);
         } else {
-          _notify(messenger, 'Unknown barcode $code', error: true);
+          final offline = !ref.read(syncProvider).online;
+          _notify(messenger, offline ? 'Unknown barcode $code (offline)' : 'Unknown barcode $code', error: true);
         }
       } else if (!product.active) {
         _notify(messenger, '${product.name} is not for sale', error: true);
       } else {
         _add(product);
       }
-    } on ApiException catch (e) {
-      _notify(messenger, e.message, error: true);
     } finally {
       if (mounted) setState(() => _pending--);
     }
@@ -61,7 +66,7 @@ class _SalePageState extends ConsumerState<SalePage> {
     final messenger = ScaffoldMessenger.of(context);
     setState(() => _pending++);
     try {
-      final matches = (await ref.read(productsApiProvider).list(query: text)).where((p) => p.active).toList();
+      final matches = await ref.read(localDbProvider).searchSellable(text);
       if (!mounted) return;
       if (matches.isEmpty) {
         _notify(messenger, 'No product matches “$text”', error: true);
@@ -71,8 +76,6 @@ class _SalePageState extends ConsumerState<SalePage> {
         _search.text = text;
         if (MediaQuery.sizeOf(context).width < 900) await _browse();
       }
-    } on ApiException catch (e) {
-      _notify(messenger, e.message, error: true);
     } finally {
       if (mounted) setState(() => _pending--);
     }
@@ -111,11 +114,38 @@ class _SalePageState extends ConsumerState<SalePage> {
     final names = {for (final l in lines) l.product.id: l.product.name};
     ref.read(cartProvider.notifier).clear();
     setState(() => _lastAddedId = null);
-    // Stock and today's totals changed.
-    ref.invalidate(sellableProductsProvider);
+    // Today's totals changed (the product grid follows the local catalog).
     ref.invalidate(daySummaryProvider);
     ref.invalidate(daySalesProvider);
     await showReceiptDialog(context, sale, productNames: names, closeLabel: 'New sale');
+  }
+
+  /// Signs out, after a warning if this cashier's sales are still waiting
+  /// to upload: they stay on the till but need this cashier or a manager to
+  /// sign in again to upload.
+  Future<void> _logout() async {
+    final user = ref.read(authControllerProvider).value?.user;
+    final waiting = (ref.read(outboxProvider).value ?? const [])
+        .where((s) => !s.rejected && (s.cashierId == user?.id))
+        .length;
+    if (waiting > 0 && user != null && !user.role.canViewDashboard) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Sales not uploaded yet'),
+          content: Text(
+            '$waiting of your sales are saved on this till but haven’t reached the server. '
+            'They’ll upload the next time you or a manager signs in here.',
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Stay signed in')),
+            FilledButton(onPressed: () => Navigator.of(context).pop(true), child: const Text('Sign out')),
+          ],
+        ),
+      );
+      if (ok != true) return;
+    }
+    await ref.read(authControllerProvider.notifier).logout();
   }
 
   Future<void> _browse() => showModalBottomSheet<void>(
@@ -151,9 +181,11 @@ class _SalePageState extends ConsumerState<SalePage> {
         ],
       ),
       actions: [
+        const SyncIndicator(),
+        const SizedBox(width: 4),
         const _TodayButton(),
         const SizedBox(width: 8),
-        if (user != null) _UserMenu(user: user, onLogout: () => ref.read(authControllerProvider.notifier).logout()),
+        if (user != null) _UserMenu(user: user, onLogout: _logout),
         const SizedBox(width: 12),
       ],
       bottom: PreferredSize(

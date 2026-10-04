@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../data/sync.dart';
 import '../sale/receipt_view.dart';
 
 /// Sales summary for one day (this cashier's, or everyone's for managers).
@@ -47,6 +48,17 @@ class _TodayPageState extends ConsumerState<TodayPage> {
     final summary = ref.watch(daySummaryProvider(_day));
     final sales = ref.watch(daySalesProvider(_day));
     final allStaff = ref.watch(authControllerProvider).value?.user.role.canViewDashboard ?? false;
+    // Refresh once waiting sales have uploaded.
+    ref.listen(outboxProvider, (prev, next) {
+      if ((next.value?.length ?? 0) < (prev?.value?.length ?? 0)) {
+        ref.invalidate(daySummaryProvider(_day));
+        ref.invalidate(daySalesProvider(_day));
+      }
+    });
+    // Sales on this till the server doesn't have yet aren't in its totals.
+    final unsent = (ref.watch(outboxProvider).value ?? const [])
+        .where((s) => !s.createdAt.isBefore(_day.from) && s.createdAt.isBefore(_day.to))
+        .toList();
 
     return Scaffold(
       appBar: AppBar(
@@ -88,6 +100,30 @@ class _TodayPageState extends ConsumerState<TodayPage> {
               ],
             ),
             const SizedBox(height: 16),
+            if (unsent.isNotEmpty) ...[
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.surfaceContainer,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.cloud_upload_outlined, color: theme.colorScheme.onSurfaceVariant),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        '${unsent.length == 1 ? '1 sale' : '${unsent.length} sales'} '
+                        '(${formatCents(unsent.fold(0, (sum, s) => sum + s.totalCents))}) saved on this till '
+                        'haven’t uploaded yet, so they’re not in these totals.',
+                        style: theme.textTheme.bodyMedium,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+            ],
             switch (summary) {
               AsyncData(:final value) => _Summary(summary: value),
               AsyncError(:final error) => Card(

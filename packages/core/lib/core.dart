@@ -8,6 +8,7 @@ export 'src/api/auth_api.dart';
 export 'src/api/inventory_api.dart';
 export 'src/api/products_api.dart';
 export 'src/api/sales_api.dart';
+export 'src/api/sync_api.dart';
 export 'src/auth/providers.dart';
 export 'src/auth/session_store.dart';
 export 'src/barcode/barcode_input.dart';

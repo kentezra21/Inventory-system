@@ -51,5 +51,5 @@
 | 3 | `core` package: models, ApiClient with token refresh, auth, `BarcodeInput` | done |
 | 4 | Inventory MVP: product list/search/edit, receive & adjust stock, stock levels | done |
 | 5 | POS online: checkout with discounts, payments, receipts, end-of-day, `POST /sales` | done |
-| 6 | POS offline: drift DB, catalog delta sync, sales outbox, `/sync/*` | next |
+| 6 | POS offline: drift DB, catalog delta sync, sales outbox, `/sync/*` | done |
 | 7 | Dashboard: `/reports/*`, SSE `/events/stream`, dashboard UI | partly done: reports, charts, forecast and low-stock alerts (polling); SSE live feed and FCM push remain |

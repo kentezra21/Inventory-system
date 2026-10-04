@@ -1,22 +1,37 @@
+import 'dart:async';
+import 'dart:typed_data';
+
 import 'package:core/core.dart';
 import 'package:dio/dio.dart';
+import 'package:drift/drift.dart' show DatabaseConnection;
+import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pos_app/data/local_db.dart';
+import 'package:pos_app/data/sync.dart';
 import 'package:pos_app/features/sale/cart.dart';
 import 'package:pos_app/main.dart';
 
 /// Drives the till against the in-memory demo backend at desktop and phone
 /// sizes, in light and dark mode, so layout overflows fail the test.
 void main() {
+  late _Network network;
+  late LocalDb db;
+
   Future<ProviderContainer> pumpApp(WidgetTester tester, Size size) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
 
-    final demo = DemoBackend(latency: Duration.zero);
+    network = _Network(DemoBackend(latency: Duration.zero));
+    final demo = network;
+    // Synchronous stream closing keeps drift from leaving timers behind.
+    db = LocalDb(DatabaseConnection(NativeDatabase.memory(), closeStreamsSynchronously: true));
     final container = ProviderContainer(
       overrides: [
+        localDbProvider.overrideWithValue(db),
+        connectivityProvider.overrideWith((ref) => network.connected.stream),
         tokenStorageProvider.overrideWithValue(InMemoryTokenStorage()),
         apiClientProvider.overrideWith(
           (ref) => ApiClient(
@@ -28,7 +43,6 @@ void main() {
         ),
       ],
     );
-    addTearDown(container.dispose);
     await tester.pumpWidget(UncontrolledProviderScope(container: container, child: const PosApp()));
     await tester.pumpAndSettle();
     await tester.runAsync(() => container.read(authControllerProvider.notifier).login('cashier@shop.com', 'x'));
@@ -92,19 +106,85 @@ void main() {
 
         final milkNow = await tester.runAsync(() => c.read(productsApiProvider).byBarcode(milk));
         expect(milkNow!.stockQty, 34, reason: 'the sale took 2 milk off stock');
+        expect(c.read(outboxProvider).value, isEmpty, reason: 'the sale uploaded straight away');
 
         await tester.tap(find.byIcon(Icons.receipt_long_outlined));
         await settle(tester);
         expect(find.text('End of day'), findsOneWidget);
         expect(find.text('364.50'), findsWidgets);
         expect(find.text('40.50'), findsOneWidget);
+        await done(tester, c);
       });
     }
   }
+
+  testWidgets('selling offline saves the sale and uploads it later', (tester) async {
+    final c = await pumpApp(tester, const Size(1440, 900));
+    final milk = DemoBackend.sampleBarcodes.first;
+
+    network.up = false;
+    await scan(tester, milk);
+    expect(c.read(cartProvider).single.product.sku, 'MILK-500', reason: 'scans resolve from the local catalog');
+
+    await tester.tap(find.textContaining('Charge'));
+    await settle(tester);
+    await tester.tap(find.textContaining('Complete'));
+    await settle(tester);
+    expect(find.text('Receipt (not uploaded yet)'), findsOneWidget);
+    await tester.tap(find.text('New sale'));
+    await settle(tester);
+    expect(c.read(outboxProvider).value, hasLength(1));
+    expect(find.text('Offline · 1 to send'), findsOneWidget);
+
+    // Back online: the waiting sale uploads and the badge clears.
+    network.up = true; // reconnecting starts a sync
+    for (var i = 0; i < 5; i++) {
+      await settle(tester);
+    }
+    expect(c.read(outboxProvider).value, isEmpty);
+    expect(find.text('Online'), findsOneWidget);
+    final milkNow = await tester.runAsync(() => c.read(productsApiProvider).byBarcode(milk));
+    expect(milkNow!.stockQty, 35, reason: 'the uploaded sale took 1 milk off stock');
+    await done(tester, c);
+  });
+}
+
+/// Unmounts the app and disposes the providers, which stops the sync timers;
+/// the test fails if timers are still pending when its body ends.
+Future<void> done(WidgetTester tester, ProviderContainer c) async {
+  await tester.pumpWidget(const SizedBox());
+  final db = c.read(localDbProvider);
+  c.dispose();
+  await tester.runAsync(db.close);
 }
 
 Future<void> settle(WidgetTester tester) async {
   // Let the demo backend's futures resolve, then settle the frame.
   await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
   await tester.pumpAndSettle();
+}
+
+/// Wraps the demo backend with a switch that makes every request fail like
+/// a dropped connection.
+class _Network implements HttpClientAdapter {
+  _Network(this._inner);
+
+  final DemoBackend _inner;
+  final connected = StreamController<bool>.broadcast();
+  bool _up = true;
+
+  bool get up => _up;
+  set up(bool value) {
+    _up = value;
+    connected.add(value);
+  }
+
+  @override
+  Future<ResponseBody> fetch(RequestOptions options, Stream<Uint8List>? requestStream, Future<void>? cancelFuture) {
+    if (!_up) throw DioException.connectionError(requestOptions: options, reason: 'offline');
+    return _inner.fetch(options, requestStream, cancelFuture);
+  }
+
+  @override
+  void close({bool force = false}) {}
 }

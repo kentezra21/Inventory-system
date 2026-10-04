@@ -159,3 +159,34 @@ func TestForecastFromRecentSales(t *testing.T) {
 	}
 	t.Fatal("product missing from the forecast")
 }
+
+func TestOfflineSaleKeepsItsPricesAndIsAlwaysAccepted(t *testing.T) {
+	s, pool := newTestStore(t)
+	ctx := context.Background()
+	user := cashier(t, pool)
+	p := seed(t, pool, 2000, 500, 1600, 5)
+	// Since the sale was rung up, the price went up and the product was retired.
+	if _, err := pool.Exec(ctx, `UPDATE products SET price_cents = 2500, active = false WHERE id = $1`, p); err != nil {
+		t.Fatal(err)
+	}
+	price, tax := int64(1160), 1600
+	items := []ItemInput{{ProductID: p, Qty: 2, UnitPriceCents: &price, TaxRateBP: &tax, Name: "Milk 1L"}}
+
+	if _, err := s.Create(ctx, user, input(t, items, 0, PaymentLine{Method: "card", AmountCents: 2320})); err == nil {
+		t.Fatal("an online sale of a retired product should be refused")
+	}
+
+	in := input(t, items, 0, PaymentLine{Method: "card", AmountCents: 2000}) // 320 short
+	in.Offline = true
+	sale, err := s.Create(ctx, user, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sale.TotalCents != 2320 || sale.TaxCents != 320 || sale.Items[0].Name != "Milk 1L" ||
+		sale.Items[0].UnitPriceCents != 1160 {
+		t.Fatalf("offline sale should keep its snapshot: %+v", sale)
+	}
+	if !sale.NeedsReview || sale.Payments[0].AmountCents != 2000 || sale.StockAfter[0].Qty != 3 {
+		t.Fatalf("a short payment should be recorded as paid and flagged: %+v", sale)
+	}
+}

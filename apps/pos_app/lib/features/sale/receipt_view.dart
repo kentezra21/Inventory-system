@@ -105,14 +105,27 @@ class ReceiptView extends StatelessWidget {
           children: [
             Expanded(
               child: Text(
-                'Receipt #${sale.receiptNo}',
+                sale.isPending ? 'Receipt (not uploaded yet)' : 'Receipt #${sale.receiptNo}',
                 style: theme.textTheme.titleMedium,
                 overflow: TextOverflow.ellipsis,
               ),
             ),
-            if (sale.needsReview) const StatusPill('Check stock', tone: PillTone.warning),
+            if (sale.isPending)
+              const StatusPill('Saved on till', tone: PillTone.warning)
+            else if (sale.needsReview)
+              const StatusPill('Check stock', tone: PillTone.warning),
           ],
         ),
+        if (sale.isPending)
+          Padding(
+            padding: const EdgeInsets.only(top: 4, bottom: 4),
+            child: Text(
+              sale.needsReview
+                  ? 'The server refused this sale. It is kept on this till; ask a manager to check.'
+                  : 'The sale is complete. It uploads and gets a receipt number when the till is back online.',
+              style: muted,
+            ),
+          ),
         Text('${formatDate(sale.createdAt)}, ${formatTime(sale.createdAt)} · ${sale.cashierName}', style: muted),
         const SizedBox(height: 12),
         const Divider(),

@@ -335,6 +335,116 @@ paths:
         "200": { description: Sale, content: { application/json: { schema: { $ref: "#/components/schemas/Sale" } } } }
         "404": { $ref: "#/components/responses/Error" }
 
+  /api/v1/sync/catalog:
+    get:
+      summary: Catalog change feed for POS terminals (owner, admin, manager, cashier)
+      tags: [sync]
+      description: |
+        Products changed after the cursor, oldest first, including barcode changes. Products deleted since the cursor
+        come back once with `deleted: true` so terminals drop them; a first sync (no cursor) skips them. Loop until
+        `has_more` is false and keep `next_cursor` for next time. The feed runs a few seconds behind the clock so that
+        writes still committing are not skipped.
+      parameters:
+        - { name: since, in: query, schema: { type: string }, description: "Opaque cursor from a previous call; omit for a full sync" }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 1000, default: 500 } }
+      responses:
+        "200":
+          description: A page of changes
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      allOf:
+                        - $ref: "#/components/schemas/Product"
+                        - { type: object, properties: { deleted: { type: boolean } } }
+                  next_cursor: { type: string }
+                  has_more: { type: boolean }
+        "400": { $ref: "#/components/responses/Error" }
+
+  /api/v1/sync/stock:
+    get:
+      summary: On-hand stock per tracked product, summed across locations (owner, admin, manager, cashier)
+      tags: [sync]
+      description: Stock moves don't change a product's `updated_at`, so terminals refresh counts from here.
+      responses:
+        "200":
+          description: Stock snapshot
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties: { product_id: { type: string, format: uuid }, qty: { type: number } }
+
+  /api/v1/sync/sales:
+    post:
+      summary: Upload sales made at a till, possibly while offline (owner, admin, manager, cashier)
+      tags: [sync]
+      description: |
+        Up to 50 sales, each recorded in its own transaction with the same rules as `POST /sales`, except that the sale
+        has already happened:
+        - lines keep the `unit_price_cents`, `tax_rate_bp` and `name` they were sold at (missing values come from the
+          catalog), and products deactivated or deleted since are accepted;
+        - payments that don't add up are recorded as paid and the sale is flagged `needs_review`, never refused.
+
+        Each result is `created`, `duplicate` (already recorded; retrying a batch is safe) or `rejected` with a reason
+        (e.g. unknown product); the rest of the batch still goes through. `cashier_id` attributes a sale to whoever
+        rang it up; only managers and above may upload another cashier's sales. On a database error the request
+        fails with 500 and can be retried as is.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sales]
+              properties:
+                sales:
+                  type: array
+                  minItems: 1
+                  maxItems: 50
+                  items:
+                    allOf:
+                      - $ref: "#/components/schemas/SaleCreate"
+                      - type: object
+                        properties:
+                          cashier_id: { type: string, format: uuid, description: "Who rang the sale up (default: the caller)" }
+                          items:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                unit_price_cents: { type: integer, minimum: 0 }
+                                tax_rate_bp: { type: integer, minimum: 0, maximum: 10000 }
+                                name: { type: string, maxLength: 200 }
+      responses:
+        "200":
+          description: One result per sale, in order
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        client_sale_id: { type: string, format: uuid }
+                        status: { type: string, enum: [created, duplicate, rejected] }
+                        error: { type: string, description: "Why it was rejected" }
+                        sale: { $ref: "#/components/schemas/Sale" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+
   /api/v1/reports/daily:
     get:
       summary: Revenue per day (owner, admin, manager)

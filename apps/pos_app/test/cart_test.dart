@@ -44,4 +44,16 @@ void main() {
 
     expect(container.read(cartProvider), isEmpty);
   });
+
+  test('sale totals match the server: discount spread by value, tax taken out after', () {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    container.read(cartProvider.notifier)
+      ..add(_product('milk', 11600))
+      ..add(_product('milk', 11600))
+      ..add(_product('bag', 500, taxBp: 0));
+    final t = SaleTotals.of(container.read(cartProvider), discountCents: 2370);
+    // Same case as the Go test TestCreateSaleDeductsStockAndIsIdempotent.
+    expect((t.grossCents, t.totalCents, t.taxCents), (23700, 21330, 2880));
+  });
 }

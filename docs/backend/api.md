@@ -34,6 +34,9 @@ The full contract is [`backend/api/openapi.yaml`](../../backend/api/openapi.yaml
 | `GET /api/v1/sales?from=&to=&limit=` | selling roles | Sale headers, newest first. Cashiers see only their own. |
 | `GET /api/v1/sales/summary?from=&to=` | selling roles | End-of-day totals, discounts, takings by payment method (cost for managers) |
 | `GET /api/v1/sales/{id}` | selling roles | One sale with lines and payments (a receipt) |
+| `GET /api/v1/sync/catalog?since=&limit=` | selling roles | Catalog change feed for tills, with a cursor ([sync.md](sync.md)) |
+| `GET /api/v1/sync/stock` | selling roles | On-hand per tracked product |
+| `POST /api/v1/sync/sales` | selling roles | Upload up to 50 sales made at a till; per-sale `created` / `duplicate` / `rejected` |
 | `GET /api/v1/reports/daily?days=&utc_offset=` | owner, admin, manager | Revenue per day, grouped by the shop's clock |
 | `GET /api/v1/reports/top-products?from=&to=&limit=` | owner, admin, manager | Best sellers by revenue |
 | `GET /api/v1/reports/stock-value` | owner, admin, manager | Stock on hand valued at cost and at shelf price |
@@ -64,8 +67,7 @@ server works out the delta, and records a zero-delta row when it matches). Quant
 would leave any product below zero, or touches a product that doesn't track stock, is rejected as a whole (400).
 
 ## Planned
-- Sync: `GET /sync/catalog?since=`, `POST /sync/sales` ([sync.md](sync.md))
-- Reports & live events: `/reports/*`, `GET /events/stream` ([reports-and-events.md](reports-and-events.md))
+- Live events: `/reports/*`, `GET /events/stream` ([reports-and-events.md](reports-and-events.md))
 
 ## Try it
 

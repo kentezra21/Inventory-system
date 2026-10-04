@@ -1,5 +1,7 @@
 import 'package:json_annotation/json_annotation.dart';
 
+import 'product.dart';
+
 part 'sale.g.dart';
 
 enum PaymentMethod { cash, card, mobile, other }
@@ -120,15 +122,48 @@ class Sale {
   final List<StockAfterSale> stockAfter;
 
   int get grossCents => totalCents + discountCents;
+
+  /// True for a sale saved on the till that the server hasn't recorded yet;
+  /// it has no receipt number.
+  bool get isPending => status == pendingStatus;
+
+  static const pendingStatus = 'pending';
 }
 
 class SaleLineDraft {
-  const SaleLineDraft(this.productId, this.qty);
+  const SaleLineDraft(this.productId, this.qty, {this.unitPriceCents, this.taxRateBp, this.name});
+
+  /// A line as rung up, with the price it was sold at. Uploads from the till
+  /// keep these values even if the catalog has changed since.
+  factory SaleLineDraft.snapshot(Product product, double qty) => SaleLineDraft(
+    product.id,
+    qty,
+    unitPriceCents: product.priceCents,
+    taxRateBp: product.taxRateBp,
+    name: product.name,
+  );
+
+  factory SaleLineDraft.fromJson(Map<String, dynamic> json) => SaleLineDraft(
+    json['product_id'] as String,
+    (json['qty'] as num).toDouble(),
+    unitPriceCents: (json['unit_price_cents'] as num?)?.toInt(),
+    taxRateBp: (json['tax_rate_bp'] as num?)?.toInt(),
+    name: json['name'] as String?,
+  );
 
   final String productId;
   final double qty;
+  final int? unitPriceCents;
+  final int? taxRateBp;
+  final String? name;
 
-  Map<String, dynamic> toJson() => {'product_id': productId, 'qty': qty};
+  Map<String, dynamic> toJson() => {
+    'product_id': productId,
+    'qty': qty,
+    if (unitPriceCents != null) 'unit_price_cents': unitPriceCents,
+    if (taxRateBp != null) 'tax_rate_bp': taxRateBp,
+    if (name != null) 'name': name,
+  };
 }
 
 /// A sale to record. Generate [clientSaleId] once per sale and reuse it on
@@ -140,7 +175,17 @@ class SaleDraft {
     required this.payments,
     this.discountCents = 0,
     this.createdAt,
+    this.cashierId,
   });
+
+  factory SaleDraft.fromJson(Map<String, dynamic> json) => SaleDraft(
+    clientSaleId: json['client_sale_id'] as String,
+    discountCents: (json['discount_cents'] as num?)?.toInt() ?? 0,
+    createdAt: json['created_at'] == null ? null : DateTime.parse(json['created_at'] as String),
+    cashierId: json['cashier_id'] as String?,
+    items: [for (final i in json['items'] as List) SaleLineDraft.fromJson(i as Map<String, dynamic>)],
+    payments: [for (final p in json['payments'] as List) Payment.fromJson(p as Map<String, dynamic>)],
+  );
 
   final String clientSaleId;
   final List<SaleLineDraft> items;
@@ -148,8 +193,12 @@ class SaleDraft {
   final int discountCents;
   final DateTime? createdAt;
 
+  /// Who rang the sale up, for uploads made later by someone else.
+  final String? cashierId;
+
   Map<String, dynamic> toJson() => {
     'client_sale_id': clientSaleId,
+    if (cashierId != null) 'cashier_id': cashierId,
     'discount_cents': discountCents,
     if (createdAt != null) 'created_at': createdAt!.toUtc().toIso8601String(),
     'items': [for (final i in items) i.toJson()],

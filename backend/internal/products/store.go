@@ -19,23 +19,28 @@ type Store struct {
 
 func NewStore(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
 
-const selectProduct = `
-SELECT p.id, p.sku, p.name, p.description, p.category_id, p.price_cents, p.cost_cents,
+const productColumns = `
+       p.id, p.sku, p.name, p.description, p.category_id, p.price_cents, p.cost_cents,
        p.tax_rate_bp, p.track_stock, p.active, p.created_at, p.updated_at,
        COALESCE(array_agg(b.barcode ORDER BY b.barcode) FILTER (WHERE b.barcode IS NOT NULL), '{}'),
        p.reorder_level::float8,
-       (SELECT COALESCE(sum(s.qty), 0) FROM stock_levels s WHERE s.product_id = p.id)::float8
+       (SELECT COALESCE(sum(s.qty), 0) FROM stock_levels s WHERE s.product_id = p.id)::float8`
+
+const fromProduct = `
 FROM products p
-LEFT JOIN product_barcodes b ON b.product_id = p.id
+LEFT JOIN product_barcodes b ON b.product_id = p.id`
+
+const selectProduct = `SELECT` + productColumns + fromProduct + `
 WHERE p.deleted_at IS NULL`
 
 const groupProduct = ` GROUP BY p.id`
 
-func scanProduct(row pgx.Row) (Product, error) {
+// scanProduct reads productColumns, then any extra columns into extra.
+func scanProduct(row pgx.Row, extra ...any) (Product, error) {
 	var p Product
-	err := row.Scan(&p.ID, &p.SKU, &p.Name, &p.Description, &p.CategoryID, &p.PriceCents,
+	err := row.Scan(append([]any{&p.ID, &p.SKU, &p.Name, &p.Description, &p.CategoryID, &p.PriceCents,
 		&p.CostCents, &p.TaxRateBP, &p.TrackStock, &p.Active, &p.CreatedAt, &p.UpdatedAt, &p.Barcodes,
-		&p.ReorderLevel, &p.StockQty)
+		&p.ReorderLevel, &p.StockQty}, extra...)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, httpx.NotFound("product not found")
 	}

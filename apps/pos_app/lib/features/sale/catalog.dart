@@ -2,12 +2,14 @@ import 'package:core/core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-/// Sellable products matching the search text ('' lists everything). Name
-/// matches that start with the text come first.
-final sellableProductsProvider = FutureProvider.autoDispose.family<List<Product>, String>((ref, query) async {
-  final items = await ref.watch(productsApiProvider).list(query: query, limit: 200);
-  return items.where((p) => p.active).toList();
-});
+import '../../data/sync.dart';
+
+/// Sellable products matching the search text ('' lists everything), from
+/// the till's own copy of the catalog so it works offline. Name matches that
+/// start with the text come first.
+final sellableProductsProvider = StreamProvider.autoDispose.family<List<Product>, String>(
+  (ref, query) => ref.watch(localDbProvider).watchSellable(query),
+);
 
 /// Searchable grid of product tiles; tapping a tile calls [onPick]. Pass a
 /// [search] controller to fill the search box from elsewhere (for example
@@ -45,6 +47,7 @@ class _ProductPickerState extends ConsumerState<ProductPicker> {
   Widget build(BuildContext context) {
     final query = _search.text.trim();
     final products = ref.watch(sellableProductsProvider(query));
+    final sync = ref.watch(syncProvider);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -63,6 +66,18 @@ class _ProductPickerState extends ConsumerState<ProductPicker> {
         ),
         Expanded(
           child: switch (products) {
+            AsyncData(:final value) when value.isEmpty && query.isEmpty && !sync.catalogReady =>
+              sync.syncing || sync.error == null
+                  ? const EmptyState(icon: Icons.cloud_download_outlined, title: 'Downloading products…')
+                  : EmptyState(
+                      icon: Icons.cloud_off_outlined,
+                      title: 'Couldn’t download products',
+                      message: sync.error,
+                      action: OutlinedButton(
+                        onPressed: () => ref.read(syncProvider.notifier).sync(),
+                        child: const Text('Try again'),
+                      ),
+                    ),
             AsyncData(:final value) when value.isEmpty => EmptyState(
               icon: Icons.search_off,
               title: query.isEmpty ? 'No products for sale' : 'No matches for “$query”',
@@ -82,11 +97,7 @@ class _ProductPickerState extends ConsumerState<ProductPicker> {
             AsyncError(:final error) => EmptyState(
               icon: Icons.cloud_off_outlined,
               title: 'Couldn’t load products',
-              message: error is ApiException ? error.message : '$error',
-              action: OutlinedButton(
-                onPressed: () => ref.invalidate(sellableProductsProvider(query)),
-                child: const Text('Try again'),
-              ),
+              message: '$error',
             ),
             _ => const Center(child: CircularProgressIndicator()),
           },

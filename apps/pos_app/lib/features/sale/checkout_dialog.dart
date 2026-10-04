@@ -3,12 +3,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../data/sync.dart';
 import 'cart.dart';
 
 enum _DiscountMode { none, percent, amount }
 
-/// Takes payment for the cart and records the sale. Returns the recorded
-/// sale, or null if the cashier backs out.
+/// Takes payment for the cart and saves the sale on the till, then uploads it
+/// if the server can be reached. Returns the sale as recorded by the server,
+/// or a pending local copy ([Sale.isPending]) when it is still waiting to
+/// upload; null if the cashier backs out.
 Future<Sale?> showCheckoutDialog(BuildContext context, List<CartLine> lines) => showDialog<Sale>(
   context: context,
   barrierDismissible: false,
@@ -93,10 +96,15 @@ class _CheckoutDialogState extends ConsumerState<_CheckoutDialog> {
       _busy = true;
       _error = null;
     });
+    final user = ref.read(authControllerProvider).value?.user;
+    if (user == null) return;
+    final discount = _discountCents!;
     final draft = SaleDraft(
       clientSaleId: _clientSaleId,
-      discountCents: _discountCents!,
-      items: [for (final l in widget.lines) SaleLineDraft(l.product.id, l.qty.toDouble())],
+      discountCents: discount,
+      createdAt: DateTime.now(),
+      cashierId: user.id,
+      items: [for (final l in widget.lines) SaleLineDraft.snapshot(l.product, l.qty.toDouble())],
       payments: [
         if (_total > 0)
           Payment(
@@ -106,17 +114,96 @@ class _CheckoutDialogState extends ConsumerState<_CheckoutDialog> {
           ),
       ],
     );
+    final totals = SaleTotals.of(widget.lines, discountCents: discount);
     try {
-      final sale = await ref.read(salesApiProvider).create(draft);
-      if (mounted) Navigator.of(context).pop(sale);
-    } on ApiException catch (e) {
-      if (mounted) {
-        setState(() => _error = e.isNetworkError ? 'No connection. Check the network and try again.' : e.message);
-      }
-    } finally {
+      await ref.read(localDbProvider).enqueueSale(draft, cashierId: user.id, totalCents: totals.totalCents);
+    } catch (e) {
+      if (mounted) setState(() => _error = 'Couldn’t save the sale on this till: $e');
       if (mounted) setState(() => _busy = false);
+      return;
     }
+    // The sale is safe now. Upload it if we can; otherwise it waits.
+    final result = await ref.read(syncProvider.notifier).uploadNow(_clientSaleId);
+    final tendered = draft.payments.fold(0, (sum, p) => sum + p.amountCents);
+    final change = (tendered - totals.totalCents).clamp(0, double.maxFinite).toInt();
+    final recorded = result?.recorded == true ? result!.sale : null;
+    final sale = recorded != null
+        ? _withChange(recorded, change)
+        : _pendingSale(draft, user, totals, change, problem: result?.error);
+    if (mounted) Navigator.of(context).pop(sale);
   }
+
+  // A duplicate (already recorded) comes back without the change due.
+  Sale _withChange(Sale s, int change) => s.changeCents != null ? s : _copy(s, changeCents: change);
+
+  /// The sale as the till recorded it, shown until the server has it.
+  Sale _pendingSale(SaleDraft draft, User user, SaleTotals totals, int change, {String? problem}) => Sale(
+    id: '',
+    clientSaleId: draft.clientSaleId,
+    receiptNo: 0,
+    locationId: '',
+    cashierId: user.id,
+    cashierName: user.name,
+    subtotalCents: totals.totalCents - totals.taxCents,
+    taxCents: totals.taxCents,
+    discountCents: draft.discountCents,
+    totalCents: totals.totalCents,
+    status: Sale.pendingStatus,
+    needsReview: problem != null,
+    createdAt: draft.createdAt!,
+    itemCount: widget.lines.fold(0, (sum, l) => sum + l.qty),
+    items: [
+      for (final l in widget.lines)
+        SaleItem(
+          productId: l.product.id,
+          name: l.product.name,
+          qty: l.qty.toDouble(),
+          unitPriceCents: l.product.priceCents,
+          taxRateBp: l.product.taxRateBp,
+          lineTotalCents: l.lineTotalCents,
+        ),
+    ],
+    payments: [
+      for (final p in draft.payments)
+        Payment(
+          method: p.method,
+          amountCents: p.method == PaymentMethod.cash ? p.amountCents - change : p.amountCents,
+          reference: p.reference,
+        ),
+    ],
+    changeCents: change,
+    stockAfter: [
+      for (final l in widget.lines)
+        if (l.product.trackStock)
+          StockAfterSale(
+            productId: l.product.id,
+            qty: l.product.stockQty - l.qty,
+            reorderLevel: l.product.reorderLevel,
+          ),
+    ],
+  );
+
+  Sale _copy(Sale s, {int? changeCents}) => Sale(
+    id: s.id,
+    clientSaleId: s.clientSaleId,
+    receiptNo: s.receiptNo,
+    locationId: s.locationId,
+    cashierId: s.cashierId,
+    cashierName: s.cashierName,
+    subtotalCents: s.subtotalCents,
+    taxCents: s.taxCents,
+    discountCents: s.discountCents,
+    totalCents: s.totalCents,
+    status: s.status,
+    needsReview: s.needsReview,
+    createdAt: s.createdAt,
+    itemCount: s.itemCount,
+    items: s.items,
+    payments: s.payments,
+    changeCents: changeCents ?? s.changeCents,
+    duplicate: s.duplicate,
+    stockAfter: s.stockAfter,
+  );
 
   @override
   Widget build(BuildContext context) {

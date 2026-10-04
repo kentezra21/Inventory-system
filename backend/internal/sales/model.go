@@ -19,6 +19,8 @@ import (
 const (
 	maxLines = 500
 	maxQty   = 1e6
+
+	maxPriceCents = 1e12
 )
 
 var paymentMethods = map[string]bool{"cash": true, "card": true, "mobile": true, "other": true}
@@ -73,11 +75,24 @@ type CreateInput struct {
 	DiscountCents int64         `json:"discount_cents"`
 	Items         []ItemInput   `json:"items"`
 	Payments      []PaymentLine `json:"payments"`
+
+	// Offline marks a sale made at a till while it was offline and uploaded
+	// later (POST /sync/sales). Its lines keep the price, tax and name they
+	// were sold at, products retired since are still accepted, and payments
+	// that don't add up flag the sale for review instead of rejecting it:
+	// the customer has already paid and left.
+	Offline bool `json:"-"`
 }
 
 type ItemInput struct {
 	ProductID uuid.UUID `json:"product_id"`
 	Qty       float64   `json:"qty"`
+
+	// Snapshot of the line as sold; only used for offline sales. Missing
+	// values fall back to the catalog.
+	UnitPriceCents *int64 `json:"unit_price_cents,omitempty"`
+	TaxRateBP      *int   `json:"tax_rate_bp,omitempty"`
+	Name           string `json:"name,omitempty"`
 }
 
 type PaymentLine struct {
@@ -104,11 +119,22 @@ func (in *CreateInput) Normalize(now time.Time) error {
 		if math.IsNaN(q) || q <= 0 || q > maxQty {
 			return httpx.BadRequest("item quantities must be greater than 0")
 		}
+		if it.UnitPriceCents != nil && (*it.UnitPriceCents < 0 || *it.UnitPriceCents > maxPriceCents) {
+			return httpx.BadRequest("unit_price_cents is out of range")
+		}
+		if it.TaxRateBP != nil && (*it.TaxRateBP < 0 || *it.TaxRateBP > 10000) {
+			return httpx.BadRequest("tax_rate_bp must be between 0 and 10000")
+		}
+		it.Name = strings.TrimSpace(it.Name)
+		if len(it.Name) > 200 {
+			it.Name = it.Name[:200]
+		}
 		if i, ok := index[it.ProductID]; ok {
-			merged[i].Qty += q
+			merged[i].Qty += q // the first line's snapshot wins
 		} else {
 			index[it.ProductID] = len(merged)
-			merged = append(merged, ItemInput{ProductID: it.ProductID, Qty: q})
+			it.Qty = q
+			merged = append(merged, it)
 		}
 	}
 	in.Items = merged
@@ -184,6 +210,26 @@ func settle(payments []PaymentLine, total int64) ([]Payment, int64, error) {
 	if change > cash {
 		return nil, 0, httpx.BadRequest("only cash payments can exceed the total")
 	}
+	return netOfChange(payments, change), change, nil
+}
+
+// settleOffline is settle for a sale that has already happened: it never
+// fails. It hands back as much change as the cash allows and reports whether
+// the payments didn't add up, so the sale can be flagged for review.
+func settleOffline(payments []PaymentLine, total int64) ([]Payment, int64, bool) {
+	var paid, cash int64
+	for _, p := range payments {
+		paid += p.AmountCents
+		if p.Method == "cash" {
+			cash += p.AmountCents
+		}
+	}
+	change := max(0, min(paid-total, cash))
+	return netOfChange(payments, change), change, paid-change != total
+}
+
+// netOfChange takes the change out of the cash payments.
+func netOfChange(payments []PaymentLine, change int64) []Payment {
 	out := make([]Payment, 0, len(payments))
 	left := change
 	for _, p := range payments {
@@ -197,5 +243,5 @@ func settle(payments []PaymentLine, total int64) ([]Payment, int64, error) {
 			out = append(out, Payment{Method: p.Method, AmountCents: amount, Reference: p.Reference})
 		}
 	}
-	return out, change, nil
+	return out
 }

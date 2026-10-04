@@ -46,3 +46,33 @@ int cartTotalCents(List<CartLine> lines) => lines.fold(0, (sum, l) => sum + l.li
 int cartTaxCents(List<CartLine> lines) => lines.fold(0, (sum, l) => sum + l.taxCents);
 
 int cartItemCount(List<CartLine> lines) => lines.fold(0, (sum, l) => sum + l.qty);
+
+/// A sale's totals, worked out the way the server does: shelf prices include
+/// tax, and a sale-level discount is spread over the lines by value (rounding
+/// leftovers on the last line) before the tax in each is taken out.
+class SaleTotals {
+  const SaleTotals({required this.grossCents, required this.totalCents, required this.taxCents});
+
+  factory SaleTotals.of(List<CartLine> lines, {int discountCents = 0}) {
+    final gross = cartTotalCents(lines);
+    var tax = 0, remaining = discountCents;
+    for (final (i, l) in lines.indexed) {
+      var share = 0;
+      if (gross > 0) {
+        if (i == lines.length - 1) {
+          share = remaining;
+        } else {
+          share = (discountCents * l.lineTotalCents / gross).round();
+          remaining -= share;
+        }
+      }
+      final bp = l.product.taxRateBp;
+      tax += ((l.lineTotalCents - share) * bp / (10000 + bp)).round();
+    }
+    return SaleTotals(grossCents: gross, totalCents: gross - discountCents, taxCents: tax);
+  }
+
+  final int grossCents;
+  final int totalCents;
+  final int taxCents;
+}

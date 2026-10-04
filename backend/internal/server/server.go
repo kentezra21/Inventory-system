@@ -17,6 +17,7 @@ import (
 	"github.com/kentezra21/inventory-system/backend/internal/config"
 	"github.com/kentezra21/inventory-system/backend/internal/httpx"
 	"github.com/kentezra21/inventory-system/backend/internal/inventory"
+	"github.com/kentezra21/inventory-system/backend/internal/offline"
 	"github.com/kentezra21/inventory-system/backend/internal/products"
 	"github.com/kentezra21/inventory-system/backend/internal/sales"
 )
@@ -27,9 +28,12 @@ func New(cfg config.Config, pool *pgxpool.Pool) http.Handler {
 	tokens := auth.NewTokenService(cfg.JWTSecret, cfg.AccessTokenTTL)
 	authStore := auth.NewStore(pool)
 	authH := auth.NewHandler(authStore, tokens, cfg.RefreshTokenTTL)
-	productH := products.NewHandler(products.NewStore(pool))
+	productStore := products.NewStore(pool)
+	salesStore := sales.NewStore(pool)
+	productH := products.NewHandler(productStore)
 	inventoryH := inventory.NewHandler(inventory.NewStore(pool))
-	salesH := sales.NewHandler(sales.NewStore(pool))
+	salesH := sales.NewHandler(salesStore)
+	syncH := offline.NewHandler(productStore, salesStore)
 
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID, middleware.RealIP, requestLogger, middleware.Recoverer)
@@ -88,6 +92,11 @@ func New(cfg config.Config, pool *pgxpool.Pool) http.Handler {
 				r.Method(http.MethodGet, "/sales", h(salesH.List))
 				r.Method(http.MethodGet, "/sales/summary", h(salesH.Summary))
 				r.Method(http.MethodGet, "/sales/{id}", h(salesH.Get))
+
+				// Offline POS sync.
+				r.Method(http.MethodGet, "/sync/catalog", h(syncH.Catalog))
+				r.Method(http.MethodGet, "/sync/stock", h(syncH.Stock))
+				r.Method(http.MethodPost, "/sync/sales", h(syncH.Sales))
 			})
 
 			r.Group(func(r chi.Router) {

@@ -89,6 +89,22 @@ class DemoBackend implements HttpClientAdapter {
           return x.isEmpty ? _error(404, 'not_found', 'sale not found') : _json(200, _saleJson(x.first));
       }
     }
+    if (segments.isNotEmpty && segments.first == 'sync') {
+      if (role == 'stock_clerk') return _forbidden();
+      switch ((method, segments.elementAtOrNull(1))) {
+        case ('GET', 'catalog'):
+          return _catalog(options.uri.queryParameters['since'] ?? '');
+        case ('GET', 'stock'):
+          return _json(200, {
+            'items': [
+              for (final p in _products.values.where((p) => p['track_stock'] == true))
+                {'product_id': p['id'], 'qty': p['stock_qty']},
+            ],
+          });
+        case ('POST', 'sales'):
+          return _upload(body, role);
+      }
+    }
     if (segments.isNotEmpty && segments.first == 'reports') {
       if (role == 'stock_clerk' || role == 'cashier') return _forbidden();
       final q = options.uri.queryParameters;
@@ -265,6 +281,7 @@ class DemoBackend implements HttpClientAdapter {
     if (owner != null && owner != id) return _error(409, 'conflict', 'this barcode is already assigned to a product');
     _barcodes[code] = id;
     p['barcodes'] = {...(p['barcodes'] as List).cast<String>(), code}.toList()..sort();
+    p['updated_at'] = DateTime.now().toUtc().toIso8601String();
     return _json(200, p);
   }
 
@@ -273,6 +290,7 @@ class DemoBackend implements HttpClientAdapter {
     if (p == null || _barcodes[code] != id) return _error(404, 'not_found', 'barcode not found on this product');
     _barcodes.remove(code);
     p['barcodes'] = (p['barcodes'] as List).where((c) => c != code).toList();
+    p['updated_at'] = DateTime.now().toUtc().toIso8601String();
     return _json(200, p);
   }
 
@@ -481,26 +499,88 @@ class DemoBackend implements HttpClientAdapter {
     'payments': withLines ? x['payments'] : const [],
   };
 
-  ResponseBody _sell(Map<String, dynamic> body, String role) {
+  // Offline sync --------------------------------------------------------------
+
+  /// Every product changed after [since] (an ISO time); the demo has no
+  /// deletes and fits in one page.
+  ResponseBody _catalog(String since) {
+    final after = DateTime.tryParse(since);
+    final items = [
+      for (final p in _products.values)
+        if (after == null || DateTime.parse(p['updated_at'] as String).isAfter(after)) {...p, 'deleted': false},
+    ]..sort((a, b) => (a['updated_at'] as String).compareTo(b['updated_at'] as String));
+    return _json(200, {
+      'items': items,
+      'next_cursor': items.isEmpty ? since : items.last['updated_at'],
+      'has_more': false,
+    });
+  }
+
+  Future<ResponseBody> _upload(Map<String, dynamic> body, String role) async {
+    final results = <Map<String, dynamic>>[];
+    for (final x in ((body['sales'] as List?) ?? const []).cast<Map<String, dynamic>>()) {
+      var seller = role;
+      final cashierId = x['cashier_id']?.toString();
+      if (cashierId != null && cashierId != 'demo-$role') {
+        if (role == 'cashier') {
+          results.add({
+            'client_sale_id': x['client_sale_id'],
+            'status': 'rejected',
+            'error': "only managers can upload another cashier's sales",
+          });
+          continue;
+        }
+        seller = cashierId.replaceFirst('demo-', '');
+      }
+      final res = _sell(x, seller, offline: true);
+      final json = jsonDecode(await utf8.decodeStream(res.stream)) as Map<String, dynamic>;
+      results.add({
+        'client_sale_id': x['client_sale_id'],
+        if (res.statusCode >= 400) ...{
+          'status': 'rejected',
+          'error': (json['error'] as Map)['message'],
+        } else ...{
+          'status': res.statusCode == 201 ? 'created' : 'duplicate',
+          'sale': json,
+        },
+      });
+    }
+    return _json(200, {'results': results});
+  }
+
+  /// Records a sale. An [offline] sale (uploaded later by a till) keeps the
+  /// prices it was sold at, may include retired products, and is flagged for
+  /// review rather than refused when its payments don't add up.
+  ResponseBody _sell(Map<String, dynamic> body, String role, {bool offline = false}) {
     final clientId = body['client_sale_id']?.toString() ?? '';
     if (clientId.isEmpty) return _error(400, 'bad_request', 'client_sale_id is required');
     final existing = _sales.where((x) => x['client_sale_id'] == clientId);
     if (existing.isNotEmpty) return _json(200, {..._saleJson(existing.first), 'duplicate': true});
 
     final qtyById = <String, double>{};
+    final snapshots = <String, Map<String, dynamic>>{};
     for (final it in ((body['items'] as List?) ?? const []).cast<Map<String, dynamic>>()) {
       final q = (it['qty'] as num?)?.toDouble() ?? 0;
       if (q <= 0) return _error(400, 'bad_request', 'item quantities must be greater than 0');
       final id = it['product_id']?.toString() ?? '';
       qtyById[id] = (qtyById[id] ?? 0) + q;
+      snapshots.putIfAbsent(id, () => it);
     }
     if (qtyById.isEmpty) return _error(400, 'bad_request', 'a sale needs between 1 and 500 items');
     final lines = <Map<String, dynamic>>[];
     for (final MapEntry(:key, :value) in qtyById.entries) {
       final p = _products[key];
       if (p == null) return _error(400, 'bad_request', 'product $key not found');
-      if (p['active'] != true) return _error(400, 'bad_request', '${p['name']} is not for sale');
-      lines.add(_line(p, value));
+      if (p['active'] != true && !offline) return _error(400, 'bad_request', '${p['name']} is not for sale');
+      final snap = offline ? snapshots[key]! : const <String, dynamic>{};
+      lines.add(
+        _line({
+          ...p,
+          if (snap['unit_price_cents'] != null) 'price_cents': snap['unit_price_cents'],
+          if (snap['tax_rate_bp'] != null) 'tax_rate_bp': snap['tax_rate_bp'],
+          if ((snap['name'] ?? '') != '') 'name': snap['name'],
+        }, value),
+      );
     }
     final gross = lines.fold<int>(0, (a, l) => a + (l['line_total_cents'] as int));
     final discount = (body['discount_cents'] as num?)?.toInt() ?? 0;
@@ -513,9 +593,14 @@ class DemoBackend implements HttpClientAdapter {
     final cash = pays
         .where((p) => p['method'] == 'cash')
         .fold<int>(0, (a, p) => a + (p['amount_cents'] as num).toInt());
-    if (paid < total) return _error(400, 'bad_request', "payments don't cover the total");
     var change = paid - total;
-    if (change > cash) return _error(400, 'bad_request', 'only cash payments can exceed the total');
+    if (offline) {
+      change = max(0, min(change, cash));
+    } else {
+      if (paid < total) return _error(400, 'bad_request', "payments don't cover the total");
+      if (change > cash) return _error(400, 'bad_request', 'only cash payments can exceed the total');
+    }
+    final unsettled = paid - change != total;
     final changeDue = change;
     final stored = <Map<String, dynamic>>[];
     for (final p in pays) {
@@ -534,8 +619,9 @@ class DemoBackend implements HttpClientAdapter {
       discount: discount,
       payments: stored,
       role: role,
-      at: DateTime.now().toUtc(),
+      at: (offline ? DateTime.tryParse(body['created_at']?.toString() ?? '')?.toUtc() : null) ?? DateTime.now().toUtc(),
     );
+    if (unsettled) sale['needs_review'] = true;
     final after = <Map<String, dynamic>>[];
     for (final l in lines) {
       final p = _products[l['product_id']]!;

@@ -8,6 +8,7 @@ import '../api/auth_api.dart';
 import '../api/inventory_api.dart';
 import '../api/products_api.dart';
 import '../api/sales_api.dart';
+import '../api/sync_api.dart';
 import '../config.dart';
 import '../demo/demo_backend.dart';
 import '../models/auth_session.dart';
@@ -47,6 +48,8 @@ final productsApiProvider = Provider<ProductsApi>((ref) => ProductsApi(ref.watch
 final inventoryApiProvider = Provider<InventoryApi>((ref) => InventoryApi(ref.watch(apiClientProvider).dio));
 
 final salesApiProvider = Provider<SalesApi>((ref) => SalesApi(ref.watch(apiClientProvider).dio));
+
+final syncApiProvider = Provider<SyncApi>((ref) => SyncApi(ref.watch(apiClientProvider).dio));
 
 final reportsApiProvider = Provider<ReportsApi>((ref) => ReportsApi(ref.watch(apiClientProvider).dio));
 

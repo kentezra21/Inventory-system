@@ -7,7 +7,7 @@
 - [API](backend/api.md)
 - [Database](backend/database.md)
 - [Authentication & roles](backend/auth.md)
-- [Offline sync](backend/sync.md) *(planned)*
+- [Offline sync](backend/sync.md)
 - [Reports & live events](backend/reports-and-events.md) *(planned)*
 
 ## Frontend
@@ -17,4 +17,4 @@
 - [Inventory app](frontend/inventory-app.md)
 - [POS app](frontend/pos-app.md)
 - [Dashboard](frontend/dashboard.md) *(planned)*
-- [Offline POS](frontend/offline.md) *(planned)*
+- [Offline POS](frontend/offline.md)

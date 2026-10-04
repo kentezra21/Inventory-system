@@ -85,3 +85,30 @@ func TestCreateNormalize(t *testing.T) {
 		t.Fatalf("a future created_at should clamp to now: %v %v", in.CreatedAt, err)
 	}
 }
+
+func TestSettleOffline(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		pay    []PaymentLine
+		change int64
+		paid   int64
+		review bool
+	}{
+		{"exact card", []PaymentLine{{Method: "card", AmountCents: 1000}}, 0, 1000, false},
+		{"cash with change", []PaymentLine{{Method: "cash", AmountCents: 1500}}, 500, 1000, false},
+		{"short", []PaymentLine{{Method: "card", AmountCents: 800}}, 0, 800, true},
+		{"card overpaid", []PaymentLine{{Method: "card", AmountCents: 1200}}, 0, 1200, true},
+		{"split, cash change", []PaymentLine{{Method: "card", AmountCents: 600}, {Method: "cash", AmountCents: 500}}, 100, 1000, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, change, review := settleOffline(tc.pay, 1000)
+			var paid int64
+			for _, p := range out {
+				paid += p.AmountCents
+			}
+			if change != tc.change || paid != tc.paid || review != tc.review {
+				t.Fatalf("got change %d, paid %d, review %v", change, paid, review)
+			}
+		})
+	}
+}

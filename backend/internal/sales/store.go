@@ -44,7 +44,7 @@ func (s *Store) Create(ctx context.Context, cashierID uuid.UUID, in CreateInput)
 		if err != nil {
 			return err
 		}
-		lines, err := priceLines(ctx, tx, in.Items)
+		lines, err := priceLines(ctx, tx, in.Items, in.Offline)
 		if err != nil {
 			return err
 		}
@@ -52,11 +52,15 @@ func (s *Store) Create(ctx context.Context, cashierID uuid.UUID, in CreateInput)
 		if in.DiscountCents > gross {
 			return httpx.BadRequest("the discount is larger than the sale")
 		}
-		payments, ch, err := settle(in.Payments, total)
-		if err != nil {
+		var (
+			payments    []Payment
+			needsReview bool
+		)
+		if in.Offline {
+			payments, change, needsReview = settleOffline(in.Payments, total)
+		} else if payments, change, err = settle(in.Payments, total); err != nil {
 			return err
 		}
-		change = ch
 
 		var receiptNo int64
 		if err := tx.QueryRow(ctx,
@@ -85,7 +89,6 @@ func (s *Store) Create(ctx context.Context, cashierID uuid.UUID, in CreateInput)
 			}
 		}
 
-		needsReview := false
 		note := fmt.Sprintf("Receipt #%d", receiptNo)
 		stockLines := slices.Clone(lines)
 		sortByProduct(stockLines)
@@ -136,15 +139,17 @@ func resolveLocation(ctx context.Context, tx pgx.Tx, id *uuid.UUID) (uuid.UUID, 
 	return out, err
 }
 
-// priceLines prices each item from the catalog as it is right now.
-func priceLines(ctx context.Context, tx pgx.Tx, items []ItemInput) ([]pricedLine, error) {
+// priceLines prices each item from the catalog as it is right now. Offline
+// sales keep their snapshot prices and may include products that have since
+// been deactivated or deleted.
+func priceLines(ctx context.Context, tx pgx.Tx, items []ItemInput, offline bool) ([]pricedLine, error) {
 	ids := make([]uuid.UUID, len(items))
 	for i, it := range items {
 		ids[i] = it.ProductID
 	}
 	rows, err := tx.Query(ctx,
 		`SELECT id, name, price_cents, cost_cents, tax_rate_bp, track_stock, active
-		 FROM products WHERE id = ANY($1) AND deleted_at IS NULL`, ids)
+		 FROM products WHERE id = ANY($1) AND ($2 OR deleted_at IS NULL)`, ids, offline)
 	if err != nil {
 		return nil, err
 	}
@@ -175,8 +180,19 @@ func priceLines(ctx context.Context, tx pgx.Tx, items []ItemInput) ([]pricedLine
 		if !ok {
 			return nil, httpx.BadRequest("product " + it.ProductID.String() + " not found")
 		}
-		if !r.active {
+		if !r.active && !offline {
 			return nil, httpx.BadRequest(r.name + " is not for sale")
+		}
+		if offline {
+			if it.UnitPriceCents != nil {
+				r.price = *it.UnitPriceCents
+			}
+			if it.TaxRateBP != nil {
+				r.tax = *it.TaxRateBP
+			}
+			if it.Name != "" {
+				r.name = it.Name
+			}
 		}
 		lines = append(lines, pricedLine{
 			Item: Item{
