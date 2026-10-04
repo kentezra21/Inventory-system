@@ -25,9 +25,24 @@ The full contract is [`backend/api/openapi.yaml`](../../backend/api/openapi.yaml
 | `PATCH /api/v1/products/{id}` | owner, admin, manager, stock_clerk | Partial update |
 | `POST /api/v1/products/{id}/barcodes` | owner, admin, manager, stock_clerk | Assign a barcode (409 if it belongs to another product) |
 | `DELETE /api/v1/products/{id}/barcodes/{code}` | owner, admin, manager, stock_clerk | Remove a barcode |
+| `GET /api/v1/locations` | any | Active locations; the first is the default for stock operations |
+| `GET /api/v1/inventory/levels?q=&status=low\|out&location_id=` | any | On-hand per product, plus `summary` counts (tracked / low / out) |
+| `GET /api/v1/inventory/movements?product_id=&limit=` | any | Ledger history, newest first, with `qty_after` running totals |
+| `POST /api/v1/inventory/movements` | owner, admin, manager, stock_clerk | Receive or adjust stock for many products **atomically** |
+
+Products also carry `reorder_level` (low at or below it; `0` = off) and `stock_qty` (on hand across locations).
+
+### Recording stock
+```json
+{"type": "receive", "note": "PO-1042", "items": [{"product_id": "…", "quantity": 24}]}
+{"type": "adjust",  "note": "Damaged", "items": [{"product_id": "…", "delta": -2}]}
+{"type": "adjust",  "note": "Stock count", "items": [{"product_id": "…", "counted": 45}]}
+```
+`receive` takes `quantity` > 0. `adjust` takes exactly one of `delta` (non-zero) or `counted` (the shelf count; the
+server works out the delta, and records a zero-delta row when it matches). Quantities allow 3 decimals. A batch that
+would leave any product below zero, or touches a product that doesn't track stock, is rejected as a whole (400).
 
 ## Planned
-- Inventory: `POST /inventory/movements`, `GET /inventory/levels`
 - Sales: `POST /sales`, `GET /sales`
 - Sync: `GET /sync/catalog?since=`, `POST /sync/sales` ([sync.md](sync.md))
 - Reports & live events: `/reports/*`, `GET /events/stream` ([reports-and-events.md](reports-and-events.md))

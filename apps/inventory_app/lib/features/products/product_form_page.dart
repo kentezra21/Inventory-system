@@ -26,6 +26,7 @@ class _ProductFormPageState extends ConsumerState<ProductFormPage> {
   late final _cost = TextEditingController(text: _p == null ? '' : formatCents(_p.costCents));
   late final _tax = TextEditingController(text: _p == null ? '0' : (_p.taxRateBp / 100).toString());
   late final _barcode = TextEditingController(text: widget.barcode ?? '');
+  late final _reorder = TextEditingController(text: _p == null ? '0' : formatQty(_p.reorderLevel));
   late bool _trackStock = _p?.trackStock ?? true;
   late bool _active = _p?.active ?? true;
   bool _busy = false;
@@ -45,7 +46,7 @@ class _ProductFormPageState extends ConsumerState<ProductFormPage> {
 
   @override
   void dispose() {
-    for (final c in [_sku, _name, _description, _price, _cost, _tax, _barcode]) {
+    for (final c in [_sku, _name, _description, _price, _cost, _tax, _barcode, _reorder]) {
       c.dispose();
     }
     super.dispose();
@@ -61,6 +62,7 @@ class _ProductFormPageState extends ConsumerState<ProductFormPage> {
     final price = parseCents(_price.text)!;
     final cost = parseCents(_cost.text) ?? 0;
     final tax = (double.parse(_tax.text.trim()) * 100).round();
+    final reorder = _trackStock ? (parseQty(_reorder.text) ?? 0) : null;
     try {
       final Product saved;
       if (_p case final p?) {
@@ -73,6 +75,7 @@ class _ProductFormPageState extends ConsumerState<ProductFormPage> {
           if (tax != p.taxRateBp) 'tax_rate_bp': tax,
           if (_trackStock != p.trackStock) 'track_stock': _trackStock,
           if (_active != p.active) 'active': _active,
+          if (reorder != null && reorder != p.reorderLevel) 'reorder_level': reorder,
         };
         saved = changes.isEmpty ? p : await api.update(p.id, changes);
       } else {
@@ -86,6 +89,7 @@ class _ProductFormPageState extends ConsumerState<ProductFormPage> {
             costCents: cost,
             taxRateBp: tax,
             trackStock: _trackStock,
+            reorderLevel: reorder ?? 0,
             barcodes: [?barcode],
           ),
         );
@@ -269,6 +273,22 @@ class _ProductFormPageState extends ConsumerState<ProductFormPage> {
                   value: _trackStock,
                   onChanged: (v) => setState(() => _trackStock = v),
                 ),
+                if (_trackStock) ...[
+                  const SizedBox(height: 8),
+                  TextFormField(
+                    controller: _reorder,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(
+                      labelText: 'Reorder level',
+                      helperText: 'Flag as low stock at or below this quantity. 0 turns the alert off.',
+                    ),
+                    validator: (v) {
+                      final q = parseQty(v ?? '');
+                      return (q == null || q < 0) ? 'Enter 0 or more' : null;
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 if (_editing) ...[
                   const Divider(),
                   _Toggle(

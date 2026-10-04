@@ -79,10 +79,13 @@ class _Overview extends StatelessWidget {
       ..sort((a, b) => marginOf(a)!.compareTo(marginOf(b)!));
     final avgMargin = priced.isEmpty ? null : priced.map((p) => marginOf(p)!).reduce((a, b) => a + b) / priced.length;
     final noBarcode = active.where((p) => p.barcodes.isEmpty).toList();
-    final weekAgo = DateTime.now().subtract(const Duration(days: 7));
-    final recent = products.where((p) => p.createdAt.isAfter(weekAgo)).length;
+    final tracked = active.where((p) => p.trackStock).toList();
+    final out = tracked.where((p) => p.stockStatus == StockStatus.out).toList();
+    final low = tracked.where((p) => p.stockStatus == StockStatus.low).toList();
 
     final attention = [
+      for (final p in out) (p, 'Out of stock', PillTone.danger),
+      for (final p in low) (p, '${formatQty(p.stockQty)} left', PillTone.warning),
       for (final p in noBarcode) (p, 'No barcode', PillTone.warning),
       for (final p in priced.where((p) => marginOf(p)! < 0.1)) (p, 'Margin ${percent(marginOf(p))}', PillTone.danger),
     ];
@@ -92,7 +95,7 @@ class _Overview extends StatelessWidget {
         final lists = [
           _ListCard(
             title: 'Needs attention',
-            subtitle: 'Missing barcodes or margins under 10%',
+            subtitle: 'Low stock, missing barcodes or margins under 10%',
             empty: 'Everything looks healthy.',
             fill: c.maxWidth >= 840,
             rows: [for (final (p, label, tone) in attention.take(6)) (p, StatusPill(label, tone: tone))],
@@ -131,10 +134,10 @@ class _Overview extends StatelessWidget {
                   caption: noBarcode.isEmpty ? 'All products scannable' : 'Can’t be scanned at the till',
                 ),
                 StatCard(
-                  label: 'Added this week',
-                  value: '$recent',
-                  icon: Icons.add_box_outlined,
-                  caption: 'New products',
+                  label: 'Low stock',
+                  value: '${low.length + out.length}',
+                  icon: Icons.trending_down,
+                  caption: out.isEmpty ? 'Nothing has run out' : '${out.length} out of stock',
                 ),
               ],
             ),

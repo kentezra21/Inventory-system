@@ -9,6 +9,8 @@ import 'features/products/product_form_page.dart';
 import 'features/products/products_page.dart';
 import 'features/scan/scan_page.dart';
 import 'features/shell/app_shell.dart';
+import 'features/stock/receive_page.dart';
+import 'features/stock/stock_page.dart';
 
 final routerProvider = Provider<GoRouter>((ref) {
   // Re-run redirects whenever the auth state changes (login, logout, expiry).
@@ -57,6 +59,7 @@ final routerProvider = Provider<GoRouter>((ref) {
         redirect: (_, state) => state.extra is Product ? null : '/products/${state.pathParameters['id']}',
         builder: (_, state) => ProductFormPage(product: state.extra! as Product),
       ),
+      GoRoute(path: '/stock/receive', builder: (_, _) => const ReceivePage()),
       ShellRoute(
         builder: (context, state, child) => AppShell(location: state.matchedLocation, child: child),
         routes: [
@@ -71,6 +74,7 @@ final routerProvider = Provider<GoRouter>((ref) {
               ),
             ],
           ),
+          GoRoute(path: '/stock', builder: (_, _) => const StockPage()),
           GoRoute(path: '/scan', builder: (_, _) => const ScanPage()),
         ],
       ),

@@ -23,20 +23,25 @@ type Product struct {
 	TrackStock  bool       `json:"track_stock"`
 	Active      bool       `json:"active"`
 	Barcodes    []string   `json:"barcodes"`
-	CreatedAt   time.Time  `json:"created_at"`
-	UpdatedAt   time.Time  `json:"updated_at"`
+	// ReorderLevel is the on-hand quantity at or below which stock is low (0 = no threshold).
+	ReorderLevel float64 `json:"reorder_level"`
+	// StockQty is the on-hand quantity summed across locations.
+	StockQty  float64   `json:"stock_qty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 type CreateInput struct {
-	SKU         string     `json:"sku"`
-	Name        string     `json:"name"`
-	Description string     `json:"description"`
-	CategoryID  *uuid.UUID `json:"category_id"`
-	PriceCents  int64      `json:"price_cents"`
-	CostCents   int64      `json:"cost_cents"`
-	TaxRateBP   int        `json:"tax_rate_bp"`
-	TrackStock  *bool      `json:"track_stock"`
-	Barcodes    []string   `json:"barcodes"`
+	SKU          string     `json:"sku"`
+	Name         string     `json:"name"`
+	Description  string     `json:"description"`
+	CategoryID   *uuid.UUID `json:"category_id"`
+	PriceCents   int64      `json:"price_cents"`
+	CostCents    int64      `json:"cost_cents"`
+	TaxRateBP    int        `json:"tax_rate_bp"`
+	TrackStock   *bool      `json:"track_stock"`
+	ReorderLevel float64    `json:"reorder_level"`
+	Barcodes     []string   `json:"barcodes"`
 }
 
 func (in *CreateInput) Normalize() error {
@@ -49,6 +54,9 @@ func (in *CreateInput) Normalize() error {
 		return httpx.BadRequest("name is required")
 	}
 	if err := validateMoney(in.PriceCents, in.CostCents, in.TaxRateBP); err != nil {
+		return err
+	}
+	if err := validateReorderLevel(in.ReorderLevel); err != nil {
 		return err
 	}
 	if in.TrackStock == nil {
@@ -73,15 +81,16 @@ func (in *CreateInput) Normalize() error {
 
 // UpdateInput is a partial update; nil fields are left unchanged.
 type UpdateInput struct {
-	SKU         *string    `json:"sku"`
-	Name        *string    `json:"name"`
-	Description *string    `json:"description"`
-	CategoryID  *uuid.UUID `json:"category_id"`
-	PriceCents  *int64     `json:"price_cents"`
-	CostCents   *int64     `json:"cost_cents"`
-	TaxRateBP   *int       `json:"tax_rate_bp"`
-	TrackStock  *bool      `json:"track_stock"`
-	Active      *bool      `json:"active"`
+	SKU          *string    `json:"sku"`
+	Name         *string    `json:"name"`
+	Description  *string    `json:"description"`
+	CategoryID   *uuid.UUID `json:"category_id"`
+	PriceCents   *int64     `json:"price_cents"`
+	CostCents    *int64     `json:"cost_cents"`
+	TaxRateBP    *int       `json:"tax_rate_bp"`
+	TrackStock   *bool      `json:"track_stock"`
+	Active       *bool      `json:"active"`
+	ReorderLevel *float64   `json:"reorder_level"`
 }
 
 func (in *UpdateInput) Normalize() error {
@@ -105,7 +114,19 @@ func (in *UpdateInput) Normalize() error {
 	if in.TaxRateBP != nil {
 		tax = *in.TaxRateBP
 	}
+	if in.ReorderLevel != nil {
+		if err := validateReorderLevel(*in.ReorderLevel); err != nil {
+			return err
+		}
+	}
 	return validateMoney(price, cost, tax)
+}
+
+func validateReorderLevel(v float64) error {
+	if v < 0 || v > 1e9 {
+		return httpx.BadRequest("reorder_level must be between 0 and 1000000000")
+	}
+	return nil
 }
 
 func validateMoney(price, cost int64, taxBP int) error {

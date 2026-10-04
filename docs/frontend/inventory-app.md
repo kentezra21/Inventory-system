@@ -8,13 +8,16 @@ and by owners/managers for the sales dashboard.
 | Route | Who | Status |
 |---|---|---|
 | `/login` | everyone | done (shared `LoginPage`) |
-| `/dashboard` | owner, admin, manager. This is their home screen. | placeholder → phase 7 ([dashboard.md](dashboard.md)) |
-| `/scan` | everyone. This is the home screen for other roles. | done: scan → product card, or *Create product* for unknown barcodes |
-| `/products/new?barcode=` | catalog roles | done: SKU, name, price, cost, tax %, barcode |
-| product list / search / edit, receive & adjust stock, stock levels | catalog roles | phase 4 |
+| `/dashboard` | owner, admin, manager. This is their home screen. | Catalog and stock health (low stock, missing barcodes, margins). Live sales → phase 7 ([dashboard.md](dashboard.md)) |
+| `/products` | everyone | Searchable catalog with stats; table on wide screens, list on phones |
+| `/products/:id` | everyone (edits: catalog roles) | Prices, stock card (Receive / Count / Remove + recent movements), barcodes, details |
+| `/products/new?barcode=`, `/products/:id/edit` | catalog roles | Create / edit form, incl. reorder level |
+| `/stock` | everyone (updates: catalog roles) | On hand per product, filter All / Low / Out, quick update per row |
+| `/stock/receive` | catalog roles | Receive a delivery: scan items (each scan adds one), edit quantities, save as one batch |
+| `/scan` | everyone. This is the home screen for other roles. | Scan → product card with on-hand, or *Create product* for unknown barcodes |
 
 ## Layout
-`AppShell` switches by width. At ≥ 720 px (PC, web, tablet) it shows a side `NavigationRail`; on phones, a bottom `NavigationBar`.
+`AppShell` switches by width. At ≥ 900 px (PC, web, tablet) it shows a sidebar; on phones, a top bar and a bottom `NavigationBar`.
 The dashboard is only shown to roles where `Role.canViewDashboard` is true.
 
 ## Structure
@@ -24,7 +27,9 @@ lib/
   router.dart        go_router, auth redirects, homeFor(role)
   features/
     shell/           AppShell (responsive navigation)
-    scan/            ScanPage
-    products/        CreateProductPage
     dashboard/       DashboardPage
+    products/        ProductsPage, ProductDetailPage, ProductFormPage, providers
+    stock/           StockPage, ReceivePage, stock dialog, product stock card, providers
+    scan/            ScanPage
+  ui/                small app-specific helpers (formatting, stock pill)
 ```

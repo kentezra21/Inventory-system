@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/api_client.dart';
 import '../api/auth_api.dart';
+import '../api/inventory_api.dart';
 import '../api/products_api.dart';
 import '../config.dart';
 import '../demo/demo_backend.dart';
@@ -41,6 +42,8 @@ final apiClientProvider = Provider<ApiClient>((ref) {
 final authApiProvider = Provider<AuthApi>((ref) => AuthApi(ref.watch(apiClientProvider).dio));
 
 final productsApiProvider = Provider<ProductsApi>((ref) => ProductsApi(ref.watch(apiClientProvider).dio));
+
+final inventoryApiProvider = Provider<InventoryApi>((ref) => InventoryApi(ref.watch(apiClientProvider).dio));
 
 /// The signed-in session, or null when logged out.
 final authControllerProvider = AsyncNotifierProvider<AuthController, AuthSession?>(AuthController.new);

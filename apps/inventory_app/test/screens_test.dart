@@ -65,10 +65,20 @@ void main() {
         expect(find.text('Fresh Milk 500ml'), findsOneWidget);
 
         await visit(tester, c, '/products/demo-p1');
+        expect(find.text('Recent movements'.toUpperCase()), findsOneWidget);
+        await tester.scrollUntilVisible(find.text('Barcodes'), 300, scrollable: find.byType(Scrollable).first);
         expect(find.text('Barcodes'), findsOneWidget);
 
         await visit(tester, c, '/scan');
         expect(find.text('Ready to scan'), findsOneWidget);
+
+        await visit(tester, c, '/stock');
+        expect(find.text('Tracked products'), findsOneWidget);
+        await tester.scrollUntilVisible(find.text('Bar Soap 175g'), 300, scrollable: find.byType(Scrollable).first);
+        expect(find.text('Out of stock'), findsWidgets);
+
+        await visit(tester, c, '/stock/receive');
+        expect(find.text('Scan the first item'), findsOneWidget);
 
         await visit(tester, c, '/products/new?barcode=123');
         expect(find.text('New product'), findsOneWidget);
@@ -111,5 +121,54 @@ void main() {
     expect(find.text('New barcode'), findsOneWidget);
     expect(find.text('Create product'), findsOneWidget);
     expect(find.text('RECENT SCANS'), findsOneWidget);
+  });
+
+  testWidgets('receiving a delivery by scanning', (tester) async {
+    final c = await pumpApp(tester, const Size(1440, 900));
+    await signIn(tester, c, 'clerk@shop.com');
+    await visit(tester, c, '/stock/receive');
+
+    Future<void> scan(String code) async {
+      await tester.enterText(find.byType(TextField).first, code);
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pumpAndSettle();
+    }
+
+    const milk = '6161100110012', sugar = '6161100220011';
+    await scan(milk);
+    await scan(milk);
+    await scan(sugar);
+    expect(find.text('2 products · 3 units'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Receive stock'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.pumpAndSettle();
+
+    final api = c.read(productsApiProvider);
+    final milkNow = await tester.runAsync(() => api.byBarcode(milk));
+    final sugarNow = await tester.runAsync(() => api.byBarcode(sugar));
+    expect(milkNow!.stockQty, 38);
+    expect(sugarNow!.stockQty, 41);
+    expect(find.textContaining('Received 3 units'), findsOneWidget);
+  });
+
+  testWidgets('counting stock from the product page', (tester) async {
+    final c = await pumpApp(tester, const Size(1440, 900));
+    await signIn(tester, c, 'manager@shop.com');
+    await visit(tester, c, '/products/demo-p1');
+
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Count'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Counted on the shelf'), '30');
+    await tester.pumpAndSettle();
+    expect(find.text('30'), findsWidgets); // the 36 → 30 preview
+    await tester.tap(find.widgetWithText(FilledButton, 'Save count'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.pumpAndSettle();
+
+    final milk = await tester.runAsync(() => c.read(productsApiProvider).get('demo-p1'));
+    expect(milk!.stockQty, 30);
+    expect(find.text('Adjusted · Stock count'), findsOneWidget);
   });
 }

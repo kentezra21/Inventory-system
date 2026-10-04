@@ -7,6 +7,7 @@ info:
 
     * All `/api/v1` endpoints except login/refresh need `Authorization: Bearer <access_token>`.
     * Money is integer minor units (`*_cents`). Tax rates are basis points (`1600` = 16%).
+    * Stock quantities are numbers with up to 3 decimals (fractional units such as kilograms are allowed).
     * Errors are returned as `{"error": {"code": "...", "message": "..."}}`.
 servers:
   - url: http://localhost:8080
@@ -198,6 +199,87 @@ paths:
               schema: { $ref: "#/components/schemas/Product" }
         "404": { $ref: "#/components/responses/Error" }
 
+  /api/v1/locations:
+    get:
+      summary: List active locations (the first is the default for stock operations)
+      tags: [inventory]
+      responses:
+        "200":
+          description: Locations
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Location" }
+
+  /api/v1/inventory/levels:
+    get:
+      summary: On-hand stock for active, stock-tracked products at one location
+      tags: [inventory]
+      parameters:
+        - { name: location_id, in: query, schema: { type: string, format: uuid }, description: "Defaults to the first active location" }
+        - { name: q, in: query, schema: { type: string }, description: "Matches name (contains), exact SKU or exact barcode" }
+        - { name: status, in: query, schema: { type: string, enum: [low, out] }, description: "low = at or below the reorder level (includes out); out = zero or less" }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+      responses:
+        "200":
+          description: Levels and status counts (the counts ignore q and status)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  location_id: { type: string, format: uuid }
+                  summary: { $ref: "#/components/schemas/StockSummary" }
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/StockLevel" }
+        "400": { $ref: "#/components/responses/Error" }
+
+  /api/v1/inventory/movements:
+    get:
+      summary: Stock movement history, newest first
+      tags: [inventory]
+      parameters:
+        - { name: product_id, in: query, schema: { type: string, format: uuid } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        "200":
+          description: Movements
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/StockMovement" }
+    post:
+      summary: Receive or adjust stock for one or more products, atomically (owner, admin, manager, stock_clerk)
+      tags: [inventory]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/StockMovementBatch" }
+      responses:
+        "201":
+          description: Recorded movements, in request order, with the resulting quantities
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/StockMovement" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+
 components:
   securitySchemes:
     bearerAuth:
@@ -256,6 +338,8 @@ components:
         track_stock: { type: boolean }
         active: { type: boolean }
         barcodes: { type: array, items: { type: string } }
+        reorder_level: { type: number, description: "Low stock at or below this on-hand quantity; 0 = no threshold" }
+        stock_qty: { type: number, description: "On hand, summed across locations" }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
 
@@ -271,6 +355,7 @@ components:
         cost_cents: { type: integer, minimum: 0 }
         tax_rate_bp: { type: integer, minimum: 0, maximum: 10000 }
         track_stock: { type: boolean, default: true }
+        reorder_level: { type: number, minimum: 0, default: 0 }
         barcodes: { type: array, items: { type: string, maxLength: 64 } }
 
     ProductUpdate:
@@ -286,3 +371,68 @@ components:
         tax_rate_bp: { type: integer, minimum: 0, maximum: 10000 }
         track_stock: { type: boolean }
         active: { type: boolean }
+        reorder_level: { type: number, minimum: 0 }
+
+    Location:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        kind: { type: string, enum: [store, warehouse] }
+
+    StockLevel:
+      type: object
+      properties:
+        product_id: { type: string, format: uuid }
+        sku: { type: string }
+        name: { type: string }
+        location_id: { type: string, format: uuid }
+        qty: { type: number }
+        reorder_level: { type: number }
+        updated_at: { type: [string, "null"], format: date-time, description: "null if the product never had stock here" }
+
+    StockSummary:
+      type: object
+      properties:
+        tracked: { type: integer }
+        low: { type: integer, description: "At or below the reorder level, including out of stock" }
+        out: { type: integer }
+
+    StockMovement:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        product_id: { type: string, format: uuid }
+        product_name: { type: string }
+        location_id: { type: string, format: uuid }
+        type: { type: string, enum: [receive, sale, adjust, transfer_in, transfer_out, return] }
+        delta: { type: number }
+        qty_after: { type: number, description: "On hand at this location right after the movement" }
+        note: { type: string }
+        user_id: { type: [string, "null"], format: uuid }
+        user_name: { type: [string, "null"] }
+        created_at: { type: string, format: date-time }
+
+    StockMovementBatch:
+      type: object
+      required: [type, items]
+      description: |
+        `receive` items set `quantity` (> 0). `adjust` items set exactly one of `delta` (non-zero, may be negative)
+        or `counted` (the quantity found on the shelf). A batch that would leave any product below zero is rejected
+        as a whole.
+      properties:
+        type: { type: string, enum: [receive, adjust] }
+        location_id: { type: string, format: uuid, description: "Defaults to the first active location" }
+        note: { type: string, maxLength: 500 }
+        items:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items:
+            type: object
+            required: [product_id]
+            properties:
+              product_id: { type: string, format: uuid }
+              quantity: { type: number, exclusiveMinimum: 0 }
+              delta: { type: number }
+              counted: { type: number, minimum: 0 }

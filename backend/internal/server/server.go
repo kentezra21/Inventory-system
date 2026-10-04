@@ -16,6 +16,7 @@ import (
 	"github.com/kentezra21/inventory-system/backend/internal/auth"
 	"github.com/kentezra21/inventory-system/backend/internal/config"
 	"github.com/kentezra21/inventory-system/backend/internal/httpx"
+	"github.com/kentezra21/inventory-system/backend/internal/inventory"
 	"github.com/kentezra21/inventory-system/backend/internal/products"
 )
 
@@ -26,6 +27,7 @@ func New(cfg config.Config, pool *pgxpool.Pool) http.Handler {
 	authStore := auth.NewStore(pool)
 	authH := auth.NewHandler(authStore, tokens, cfg.RefreshTokenTTL)
 	productH := products.NewHandler(products.NewStore(pool))
+	inventoryH := inventory.NewHandler(inventory.NewStore(pool))
 
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID, middleware.RealIP, requestLogger, middleware.Recoverer)
@@ -63,12 +65,18 @@ func New(cfg config.Config, pool *pgxpool.Pool) http.Handler {
 			r.Method(http.MethodGet, "/products/by-barcode/{code}", h(productH.ByBarcode))
 			r.Method(http.MethodGet, "/products/{id}", h(productH.Get))
 
+			// Stock is readable by everyone (cashiers can check what's on the shelf).
+			r.Method(http.MethodGet, "/locations", h(inventoryH.Locations))
+			r.Method(http.MethodGet, "/inventory/levels", h(inventoryH.Levels))
+			r.Method(http.MethodGet, "/inventory/movements", h(inventoryH.Movements))
+
 			r.Group(func(r chi.Router) {
 				r.Use(auth.RequireRole(auth.RoleOwner, auth.RoleAdmin, auth.RoleManager, auth.RoleStockClerk))
 				r.Method(http.MethodPost, "/products", h(productH.Create))
 				r.Method(http.MethodPatch, "/products/{id}", h(productH.Update))
 				r.Method(http.MethodPost, "/products/{id}/barcodes", h(productH.AddBarcode))
 				r.Method(http.MethodDelete, "/products/{id}/barcodes/{code}", h(productH.RemoveBarcode))
+				r.Method(http.MethodPost, "/inventory/movements", h(inventoryH.Record))
 			})
 		})
 	})

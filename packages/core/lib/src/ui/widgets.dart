@@ -98,7 +98,8 @@ class StatCard extends StatelessWidget {
   }
 }
 
-/// Lays out [StatCard]s in an even grid: 4, 2 or 1 per row depending on width.
+/// Lays out [StatCard]s in an even grid: up to 4, 2 or 1 per row depending on
+/// width (never more per row than there are cards).
 class StatGrid extends StatelessWidget {
   const StatGrid({super.key, required this.children});
 
@@ -108,7 +109,7 @@ class StatGrid extends StatelessWidget {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, c) {
-        final perRow = c.maxWidth >= 840 ? 4 : (c.maxWidth >= 300 ? 2 : 1);
+        final perRow = (c.maxWidth >= 840 ? 4 : (c.maxWidth >= 300 ? 2 : 1)).clamp(1, children.length.clamp(1, 4));
         const gap = 12.0;
         final w = (c.maxWidth - gap * (perRow - 1)) / perRow;
         return Wrap(

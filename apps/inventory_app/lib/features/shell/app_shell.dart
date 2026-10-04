@@ -28,6 +28,7 @@ class AppShell extends ConsumerWidget {
       if (user?.role.canViewDashboard ?? false)
         const _Dest('/dashboard', 'Dashboard', Icons.space_dashboard_outlined, Icons.space_dashboard),
       const _Dest('/products', 'Products', Icons.inventory_2_outlined, Icons.inventory_2),
+      const _Dest('/stock', 'Stock', Icons.warehouse_outlined, Icons.warehouse),
       const _Dest('/scan', 'Scan', Icons.qr_code_scanner_outlined, Icons.qr_code_scanner),
     ];
     final index = dests.indexWhere((d) => location.startsWith(d.path)).clamp(0, dests.length - 1);

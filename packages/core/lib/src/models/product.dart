@@ -19,6 +19,8 @@ class Product {
     required this.barcodes,
     required this.createdAt,
     required this.updatedAt,
+    this.reorderLevel = 0,
+    this.stockQty = 0,
   });
 
   factory Product.fromJson(Map<String, dynamic> json) => _$ProductFromJson(json);
@@ -37,7 +39,26 @@ class Product {
   final DateTime createdAt;
   final DateTime updatedAt;
 
+  /// Stock is low at or below this on-hand quantity; 0 means no threshold.
+  @JsonKey(defaultValue: 0)
+  final double reorderLevel;
+
+  /// On hand, summed across locations.
+  @JsonKey(defaultValue: 0)
+  final double stockQty;
+
+  StockStatus get stockStatus => stockStatusOf(stockQty, reorderLevel);
+
   Map<String, dynamic> toJson() => _$ProductToJson(this);
+}
+
+enum StockStatus { inStock, low, out }
+
+/// Out at zero or below; low at or below a non-zero reorder level.
+StockStatus stockStatusOf(double qty, double reorderLevel) {
+  if (qty <= 0) return StockStatus.out;
+  if (qty <= reorderLevel) return StockStatus.low;
+  return StockStatus.inStock;
 }
 
 /// Fields for creating a product.
@@ -52,6 +73,7 @@ class ProductDraft {
     this.costCents = 0,
     this.taxRateBp = 0,
     this.trackStock = true,
+    this.reorderLevel = 0,
     this.barcodes = const [],
   });
 
@@ -63,6 +85,7 @@ class ProductDraft {
   final int costCents;
   final int taxRateBp;
   final bool trackStock;
+  final double reorderLevel;
   final List<String> barcodes;
 
   Map<String, dynamic> toJson() => _$ProductDraftToJson(this);

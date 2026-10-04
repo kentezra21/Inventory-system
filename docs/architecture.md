@@ -49,7 +49,7 @@
 | 1 | Monorepo, pub workspace | done |
 | 2 | Go API skeleton: config, migrations, auth, products + barcodes, Docker | done |
 | 3 | `core` package: models, ApiClient with token refresh, auth, `BarcodeInput` | done |
-| 4 | Inventory MVP: product list/search/edit, receive & adjust stock, stock levels | next |
-| 5 | POS online: checkout, payments, receipts, `POST /sales` | |
+| 4 | Inventory MVP: product list/search/edit, receive & adjust stock, stock levels | done |
+| 5 | POS online: checkout, payments, receipts, `POST /sales` | next |
 | 6 | POS offline: drift DB, catalog delta sync, sales outbox, `/sync/*` | |
 | 7 | Dashboard: `/reports/*`, SSE `/events/stream`, dashboard UI | |

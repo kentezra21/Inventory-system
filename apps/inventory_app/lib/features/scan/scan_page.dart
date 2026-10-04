@@ -309,6 +309,7 @@ class _FoundCard extends StatelessWidget {
                 fact('Cost', formatCents(product.costCents)),
                 fact('Margin', percent(marginOf(product))),
                 fact('Tax', taxLabel(product.taxRateBp)),
+                if (product.trackStock) fact('On hand', formatQty(product.stockQty)),
               ],
             ),
             const SizedBox(height: 20),

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../ui/format.dart';
+import '../stock/product_stock_card.dart';
 import 'product_providers.dart';
 
 class ProductDetailPage extends ConsumerWidget {
@@ -118,13 +119,23 @@ class _Body extends ConsumerWidget {
               caption: '${formatCents(product.priceCents - product.costCents)} per unit',
             ),
             StatCard(
-              label: 'Stock tracking',
-              value: product.trackStock ? 'On' : 'Off',
+              label: 'On hand',
+              value: product.trackStock ? formatQty(product.stockQty) : '—',
               icon: Icons.inventory_outlined,
-              caption: product.trackStock ? 'Levels arrive with stock-taking' : 'Sold without counting',
+              caption: !product.trackStock
+                  ? 'Stock isn’t tracked'
+                  : switch (product.stockStatus) {
+                      StockStatus.out => 'Out of stock',
+                      StockStatus.low => 'Running low',
+                      StockStatus.inStock => 'In stock',
+                    },
             ),
           ],
         ),
+        if (product.trackStock) ...[
+          const SizedBox(height: 16),
+          ProductStockCard(product: product, canManage: canManage),
+        ],
         const SizedBox(height: 16),
         _BarcodesCard(product: product, canManage: canManage),
         const SizedBox(height: 16),

@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../ui/format.dart';
+import '../../ui/stock_pill.dart';
 import 'product_providers.dart';
 
 /// Searchable catalog: a table on wide screens, a list on phones.
@@ -185,7 +186,10 @@ class _ProductTable extends StatelessWidget {
                   shape: const RoundedRectangleBorder(),
                   leading: ProductAvatar(product: p),
                   title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  subtitle: Text(p.sku, style: TextStyle(color: muted)),
+                  subtitle: Text(
+                    p.trackStock ? '${p.sku} · ${formatQty(p.stockQty)} in stock' : p.sku,
+                    style: TextStyle(color: p.trackStock ? stockColor(context, p.stockStatus) ?? muted : muted),
+                  ),
                   trailing: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     crossAxisAlignment: CrossAxisAlignment.end,
@@ -227,6 +231,10 @@ class _ProductTable extends StatelessWidget {
                     flex: 2,
                     child: Align(alignment: Alignment.centerRight, child: cells[5]),
                   ),
+                  Expanded(
+                    flex: 2,
+                    child: Align(alignment: Alignment.centerRight, child: cells[6]),
+                  ),
                 ],
               ),
             ),
@@ -240,6 +248,7 @@ class _ProductTable extends StatelessWidget {
               Text('BARCODE', style: head),
               Text('PRICE', style: head),
               Text('MARGIN', style: head),
+              Text('IN STOCK', style: head),
               Text('STATUS', style: head),
             ], color: theme.colorScheme.surfaceContainer),
             for (final p in products) ...[
@@ -277,6 +286,13 @@ class _ProductTable extends StatelessWidget {
                   style: theme.textTheme.titleSmall?.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
                 ),
                 Text(percent(marginOf(p)), style: theme.textTheme.bodyMedium?.copyWith(color: muted)),
+                Text(
+                  p.trackStock ? formatQty(p.stockQty) : '—',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    color: p.trackStock ? stockColor(context, p.stockStatus) : muted,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
                 p.active ? const StatusPill('Active', tone: PillTone.success) : const StatusPill('Inactive'),
               ]),
             ],

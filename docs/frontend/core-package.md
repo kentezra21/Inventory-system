@@ -5,12 +5,13 @@
 | Area | Files | What |
 |---|---|---|
 | Config | `src/config.dart` | `ApiConfig.baseUrl` (from `--dart-define=API_BASE_URL`) |
-| Models | `src/models/` | `User`, `Role`, `AuthSession`, `Product`, `ProductDraft` (`json_serializable`) |
-| API | `src/api/` | `ApiClient` (Dio + auth/refresh interceptor), `AuthApi`, `ProductsApi`, `ApiException` |
+| Models | `src/models/` | `User`, `Role`, `AuthSession`, `Product`, `ProductDraft`, `StockLevel`, `StockMovement`, `Location` (`json_serializable`) |
+| API | `src/api/` | `ApiClient` (Dio + auth/refresh interceptor), `AuthApi`, `ProductsApi`, `InventoryApi`, `ApiException` |
 | Auth | `src/auth/` | `SessionStore` (secure storage), Riverpod providers, `AuthController` |
 | Barcode | `src/barcode/` | `BarcodeInput`, `KeyboardWedgeListener`, camera scanner, `normalizeBarcode` — see [barcode.md](barcode.md) |
-| UI | `src/ui/login_page.dart` | Shared sign-in screen |
+| UI | `src/ui/` | `AppTheme`, shared sign-in screen, `ProductAvatar`, page/stat/empty-state widgets |
 | Money | `src/money.dart` | `formatCents`, `parseCents` |
+| Quantities | `src/quantity.dart` | `formatQty`, `parseQty` (up to 3 decimals) |
 
 ## Providers
 
@@ -20,7 +21,7 @@
 | `tokenStorageProvider` | `TokenStorage`. Override with `InMemoryTokenStorage` in tests. |
 | `sessionStoreProvider` | `SessionStore` |
 | `apiClientProvider` | `ApiClient` |
-| `authApiProvider`, `productsApiProvider` | typed API wrappers |
+| `authApiProvider`, `productsApiProvider`, `inventoryApiProvider` | typed API wrappers |
 | `authControllerProvider` | `AsyncNotifier<AuthSession?>`: `login()`, `logout()`. Null means signed out. |
 
 ## Auth flow
