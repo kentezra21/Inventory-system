@@ -44,3 +44,5 @@ class CartController extends Notifier<List<CartLine>> {
 int cartTotalCents(List<CartLine> lines) => lines.fold(0, (sum, l) => sum + l.lineTotalCents);
 
 int cartTaxCents(List<CartLine> lines) => lines.fold(0, (sum, l) => sum + l.taxCents);
+
+int cartItemCount(List<CartLine> lines) => lines.fold(0, (sum, l) => sum + l.qty);

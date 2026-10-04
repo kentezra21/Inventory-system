@@ -6,7 +6,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../ui/format.dart';
-import '../../ui/product_avatar.dart';
 import 'product_providers.dart';
 
 /// Searchable catalog: a table on wide screens, a list on phones.

@@ -16,10 +16,3 @@ extension RoleLabel on Role {
     Role.cashier => 'Cashier',
   };
 }
-
-/// Up to two initials from a display name, e.g. "Amina (Manager)" → "AM".
-String initials(String name) {
-  final words = name.replaceAll(RegExp(r'[^A-Za-z ]'), ' ').split(' ').where((w) => w.isNotEmpty).toList();
-  if (words.isEmpty) return '?';
-  return words.take(2).map((w) => w[0].toUpperCase()).join();
-}

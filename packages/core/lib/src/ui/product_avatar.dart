@@ -1,7 +1,13 @@
-import 'package:core/core.dart';
 import 'package:flutter/material.dart';
 
-import 'format.dart';
+import '../models/product.dart';
+
+/// Up to two initials from a display name, e.g. "Amina (Manager)" → "AM".
+String initials(String name) {
+  final words = name.replaceAll(RegExp(r'[^A-Za-z ]'), ' ').split(' ').where((w) => w.isNotEmpty).toList();
+  if (words.isEmpty) return '?';
+  return words.take(2).map((w) => w[0].toUpperCase()).join();
+}
 
 /// Rounded tile with the product's initials, tinted from its name.
 class ProductAvatar extends StatelessWidget {
@@ -24,7 +30,7 @@ class ProductAvatar extends StatelessWidget {
     final (light, dark) = _tints[product.name.codeUnits.fold<int>(0, (a, b) => a + b) % _tints.length];
     // Pastel tile on light backgrounds; a translucent tint with pastel text on dark.
     final (bg, fg) = Theme.of(context).brightness == Brightness.dark
-        ? (light.withValues(alpha: 0.14), light)
+        ? (light.withValues(alpha: 0.2), light)
         : (light, dark);
     return Container(
       width: size,

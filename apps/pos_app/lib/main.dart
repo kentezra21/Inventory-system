@@ -16,8 +16,8 @@ class PosApp extends ConsumerWidget {
     return MaterialApp.router(
       title: 'POS',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(colorSchemeSeed: Colors.teal),
-      darkTheme: ThemeData(colorSchemeSeed: Colors.teal, brightness: Brightness.dark),
+      theme: AppTheme.light,
+      darkTheme: AppTheme.dark,
       builder: demoBanner,
       routerConfig: ref.watch(routerProvider),
     );

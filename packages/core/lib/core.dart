@@ -21,4 +21,5 @@ export 'src/models/user.dart';
 export 'src/money.dart';
 export 'src/ui/app_theme.dart';
 export 'src/ui/login_page.dart';
+export 'src/ui/product_avatar.dart';
 export 'src/ui/widgets.dart';

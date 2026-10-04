@@ -4,7 +4,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../ui/format.dart';
-import '../../ui/product_avatar.dart';
 import '../products/product_providers.dart';
 
 /// Scan a barcode to see its product, or create one if it's unknown.

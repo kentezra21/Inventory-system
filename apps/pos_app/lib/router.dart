@@ -23,10 +23,22 @@ final routerProvider = Provider<GoRouter>((ref) {
       return null;
     },
     routes: [
-      GoRoute(path: '/splash', builder: (_, _) => const Scaffold(body: Center(child: CircularProgressIndicator()))),
+      GoRoute(
+        path: '/splash',
+        builder: (_, _) => const Scaffold(body: Center(child: CircularProgressIndicator())),
+      ),
       GoRoute(
         path: '/login',
-        builder: (_, _) => const LoginPage(appName: 'Point of Sale', icon: Icons.point_of_sale_outlined),
+        builder: (_, _) => const LoginPage(
+          appName: 'Point of Sale',
+          icon: Icons.point_of_sale_rounded,
+          tagline: 'Fast checkout, every time.',
+          highlights: [
+            (Icons.qr_code_scanner, 'Scan items with a scanner or camera'),
+            (Icons.touch_app_outlined, 'Tap to add items without barcodes'),
+            (Icons.receipt_long_outlined, 'Totals and tax worked out for you'),
+          ],
+        ),
       ),
       GoRoute(path: '/', builder: (_, _) => const SalePage()),
     ],
