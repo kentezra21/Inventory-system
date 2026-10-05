@@ -19,6 +19,20 @@ TopProduct _$TopProductFromJson(Map<String, dynamic> json) => TopProduct(
   revenueCents: (json['revenue_cents'] as num).toInt(),
 );
 
+HourTotal _$HourTotalFromJson(Map<String, dynamic> json) => HourTotal(
+  hour: (json['hour'] as num).toInt(),
+  totalCents: (json['total_cents'] as num).toInt(),
+  saleCount: (json['sale_count'] as num).toInt(),
+);
+
+GroupTotal _$GroupTotalFromJson(Map<String, dynamic> json) => GroupTotal(
+  id: json['id'] as String,
+  name: json['name'] as String,
+  totalCents: (json['total_cents'] as num).toInt(),
+  saleCount: (json['sale_count'] as num).toInt(),
+  itemCount: (json['item_count'] as num).toDouble(),
+);
+
 StockValue _$StockValueFromJson(Map<String, dynamic> json) => StockValue(
   costCents: (json['cost_cents'] as num).toInt(),
   retailCents: (json['retail_cents'] as num).toInt(),

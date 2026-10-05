@@ -75,7 +75,8 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) error {
 	return httpx.JSON(w, http.StatusOK, sale)
 }
 
-// scope reads from/to and limits cashiers to their own sales.
+// scope reads from/to, location_id and cashier_id, and limits cashiers to
+// their own sales.
 func (h *Handler) scope(r *http.Request) (Range, auth.Principal, error) {
 	p, err := principal(r)
 	if err != nil {
@@ -85,13 +86,12 @@ func (h *Handler) scope(r *http.Request) (Range, auth.Principal, error) {
 	if err != nil {
 		return rg, p, err
 	}
+	if rg.LocationID, err = uuidParam(r, "location_id"); err != nil {
+		return rg, p, err
+	}
 	if canSeeAll(p.Role) {
-		if raw := r.URL.Query().Get("cashier_id"); raw != "" {
-			id, err := uuid.Parse(raw)
-			if err != nil {
-				return rg, p, httpx.BadRequest("invalid cashier_id")
-			}
-			rg.CashierID = &id
+		if rg.CashierID, err = uuidParam(r, "cashier_id"); err != nil {
+			return rg, p, err
 		}
 	} else {
 		rg.CashierID = &p.UserID
@@ -130,23 +130,64 @@ func (h *Handler) Summary(w http.ResponseWriter, r *http.Request) error {
 // Reports (owner, admin, manager) ------------------------------------------
 
 func (h *Handler) Daily(w http.ResponseWriter, r *http.Request) error {
+	rg, _, err := h.scope(r)
+	if err != nil {
+		return err
+	}
 	days, err := intParam(r, "days", 14, 1, 366)
 	if err != nil {
 		return err
 	}
-	offset, err := intParam(r, "utc_offset", 0, -14*60, 14*60)
+	offset, err := offsetParam(r)
 	if err != nil {
 		return err
 	}
-	items, err := h.store.Daily(r.Context(), days, offset, h.now())
+	items, err := h.store.Daily(r.Context(), days, offset, h.now(), rg)
 	if err != nil {
 		return err
 	}
 	return httpx.JSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
+// Hourly is the sales in the range by hour of the shop's day.
+func (h *Handler) Hourly(w http.ResponseWriter, r *http.Request) error {
+	rg, _, err := h.scope(r)
+	if err != nil {
+		return err
+	}
+	offset, err := offsetParam(r)
+	if err != nil {
+		return err
+	}
+	items, err := h.store.Hourly(r.Context(), rg, offset)
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (h *Handler) ByCashier(w http.ResponseWriter, r *http.Request) error {
+	return h.breakdown(w, r, ByCashier)
+}
+
+func (h *Handler) ByLocation(w http.ResponseWriter, r *http.Request) error {
+	return h.breakdown(w, r, ByLocation)
+}
+
+func (h *Handler) breakdown(w http.ResponseWriter, r *http.Request, by GroupBy) error {
+	rg, _, err := h.scope(r)
+	if err != nil {
+		return err
+	}
+	items, err := h.store.Breakdown(r.Context(), rg, by)
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, map[string]any{"items": items, "by": by})
+}
+
 func (h *Handler) TopProducts(w http.ResponseWriter, r *http.Request) error {
-	rg, err := parseRange(r, h.now())
+	rg, _, err := h.scope(r)
 	if err != nil {
 		return err
 	}
@@ -205,6 +246,23 @@ func parseRange(r *http.Request, now time.Time) (Range, error) {
 		return rg, httpx.BadRequest("to must be after from")
 	}
 	return rg, nil
+}
+
+// offsetParam reads utc_offset: minutes east of UTC, so days and hours follow
+// the shop's clock.
+func offsetParam(r *http.Request) (int, error) { return intParam(r, "utc_offset", 0, -14*60, 14*60) }
+
+// uuidParam reads an optional UUID query parameter; nil when absent.
+func uuidParam(r *http.Request, name string) (*uuid.UUID, error) {
+	raw := r.URL.Query().Get(name)
+	if raw == "" {
+		return nil, nil
+	}
+	id, err := uuid.Parse(raw)
+	if err != nil {
+		return nil, httpx.BadRequest("invalid " + name)
+	}
+	return &id, nil
 }
 
 func intParam(r *http.Request, name string, fallback, lo, hi int) (int, error) {

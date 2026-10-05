@@ -28,6 +28,39 @@ class TopProduct {
   final int revenueCents;
 }
 
+/// Revenue in one hour of the shop's day.
+@JsonSerializable(fieldRename: FieldRename.snake, createToJson: false)
+class HourTotal {
+  const HourTotal({required this.hour, required this.totalCents, required this.saleCount});
+
+  factory HourTotal.fromJson(Map<String, dynamic> json) => _$HourTotalFromJson(json);
+
+  /// 0 to 23.
+  final int hour;
+  final int totalCents;
+  final int saleCount;
+}
+
+/// One cashier's or one location's share of the sales in a range.
+@JsonSerializable(fieldRename: FieldRename.snake, createToJson: false)
+class GroupTotal {
+  const GroupTotal({
+    required this.id,
+    required this.name,
+    required this.totalCents,
+    required this.saleCount,
+    required this.itemCount,
+  });
+
+  factory GroupTotal.fromJson(Map<String, dynamic> json) => _$GroupTotalFromJson(json);
+
+  final String id;
+  final String name;
+  final int totalCents;
+  final int saleCount;
+  final double itemCount;
+}
+
 /// What the stock on hand is worth.
 @JsonSerializable(fieldRename: FieldRename.snake, createToJson: false)
 class StockValue {

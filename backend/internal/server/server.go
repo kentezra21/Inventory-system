@@ -15,6 +15,7 @@ import (
 	"github.com/kentezra21/inventory-system/backend/api"
 	"github.com/kentezra21/inventory-system/backend/internal/auth"
 	"github.com/kentezra21/inventory-system/backend/internal/config"
+	"github.com/kentezra21/inventory-system/backend/internal/events"
 	"github.com/kentezra21/inventory-system/backend/internal/httpx"
 	"github.com/kentezra21/inventory-system/backend/internal/inventory"
 	"github.com/kentezra21/inventory-system/backend/internal/offline"
@@ -24,16 +25,23 @@ import (
 
 type h = httpx.HandlerFunc
 
-func New(cfg config.Config, pool *pgxpool.Pool) http.Handler {
+// New builds the API. It relays live events between replicas until ctx is
+// cancelled.
+func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool) http.Handler {
+	hub := events.NewHub()
+	bus := events.NewBus(pool, hub)
+	go bus.Listen(ctx)
+
 	tokens := auth.NewTokenService(cfg.JWTSecret, cfg.AccessTokenTTL)
 	authStore := auth.NewStore(pool)
 	authH := auth.NewHandler(authStore, tokens, cfg.RefreshTokenTTL)
 	productStore := products.NewStore(pool)
-	salesStore := sales.NewStore(pool)
+	salesStore := sales.NewStore(pool).WithEvents(bus)
 	productH := products.NewHandler(productStore)
-	inventoryH := inventory.NewHandler(inventory.NewStore(pool))
+	inventoryH := inventory.NewHandler(inventory.NewStore(pool).WithEvents(bus))
 	salesH := sales.NewHandler(salesStore)
-	syncH := offline.NewHandler(productStore, salesStore)
+	syncH := offline.NewHandler(productStore, salesStore, bus)
+	eventsH := events.NewHandler(hub)
 
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID, middleware.RealIP, requestLogger, middleware.Recoverer)
@@ -61,6 +69,14 @@ func New(cfg config.Config, pool *pgxpool.Pool) http.Handler {
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Method(http.MethodPost, "/auth/login", h(authH.Login))
 		r.Method(http.MethodPost, "/auth/refresh", h(authH.Refresh))
+
+		// The live dashboard feed. Browsers authenticate with a stream token
+		// in the URL, since EventSource can't send headers.
+		r.Group(func(r chi.Router) {
+			r.Use(auth.AuthenticateStream(tokens))
+			r.Use(auth.RequireRole(auth.RoleOwner, auth.RoleAdmin, auth.RoleManager))
+			r.Method(http.MethodGet, "/events/stream", h(eventsH.Stream))
+		})
 
 		r.Group(func(r chi.Router) {
 			r.Use(auth.Authenticate(tokens))
@@ -102,9 +118,13 @@ func New(cfg config.Config, pool *pgxpool.Pool) http.Handler {
 			r.Group(func(r chi.Router) {
 				r.Use(auth.RequireRole(auth.RoleOwner, auth.RoleAdmin, auth.RoleManager))
 				r.Method(http.MethodGet, "/reports/daily", h(salesH.Daily))
+				r.Method(http.MethodGet, "/reports/hourly", h(salesH.Hourly))
+				r.Method(http.MethodGet, "/reports/by-cashier", h(salesH.ByCashier))
+				r.Method(http.MethodGet, "/reports/by-location", h(salesH.ByLocation))
 				r.Method(http.MethodGet, "/reports/top-products", h(salesH.TopProducts))
 				r.Method(http.MethodGet, "/reports/stock-value", h(salesH.StockValue))
 				r.Method(http.MethodGet, "/reports/forecast", h(salesH.Forecast))
+				r.Method(http.MethodPost, "/events/token", h(authH.StreamToken))
 			})
 		})
 	})

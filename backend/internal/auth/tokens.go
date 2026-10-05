@@ -83,11 +83,65 @@ func (s *TokenService) ParseAccess(token string) (Principal, error) {
 	if err != nil {
 		return Principal{}, ErrInvalidToken
 	}
-	id, err := uuid.Parse(claims.Subject)
-	if err != nil || !claims.Role.Valid() {
+	// Stream tokens carry an audience; they must not work as access tokens.
+	if len(claims.Audience) > 0 {
 		return Principal{}, ErrInvalidToken
 	}
-	return Principal{UserID: id, Role: claims.Role}, nil
+	return claims.principal()
+}
+
+func (c Claims) principal() (Principal, error) {
+	id, err := uuid.Parse(c.Subject)
+	if err != nil || !c.Role.Valid() {
+		return Principal{}, ErrInvalidToken
+	}
+	return Principal{UserID: id, Role: c.Role}, nil
+}
+
+// Stream tokens let a browser open the event stream: EventSource can't send
+// an Authorization header, so the token goes in the URL. They are only good
+// for opening the stream, and only for a minute, so one leaking into a log
+// is of little use.
+const (
+	streamAudience = "events"
+	StreamTokenTTL = time.Minute
+)
+
+func (s *TokenService) IssueStream(p Principal) (string, time.Time, error) {
+	now := s.now()
+	exp := now.Add(StreamTokenTTL)
+	claims := Claims{
+		RegisteredClaims: jwt.RegisteredClaims{
+			Issuer:    issuer,
+			Subject:   p.UserID.String(),
+			Audience:  jwt.ClaimStrings{streamAudience},
+			IssuedAt:  jwt.NewNumericDate(now),
+			ExpiresAt: jwt.NewNumericDate(exp),
+		},
+		Role: p.Role,
+	}
+	signed, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(s.secret)
+	if err != nil {
+		return "", time.Time{}, fmt.Errorf("sign stream token: %w", err)
+	}
+	return signed, exp, nil
+}
+
+func (s *TokenService) ParseStream(token string) (Principal, error) {
+	var claims Claims
+	_, err := jwt.ParseWithClaims(token, &claims, func(*jwt.Token) (any, error) {
+		return s.secret, nil
+	},
+		jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}),
+		jwt.WithIssuer(issuer),
+		jwt.WithAudience(streamAudience),
+		jwt.WithExpirationRequired(),
+		jwt.WithTimeFunc(s.now),
+	)
+	if err != nil {
+		return Principal{}, ErrInvalidToken
+	}
+	return claims.principal()
 }
 
 // NewRefreshToken returns an opaque random token and the hash to store.

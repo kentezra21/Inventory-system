@@ -10,8 +10,11 @@ import '../products/product_providers.dart';
 import 'analytics.dart';
 
 /// Owner/manager home: today's sales, stock value, a 14-day sales chart,
-/// best sellers, stock-out forecasts and catalog health. Figures refresh
-/// every minute; a live event stream replaces the polling in phase 7.
+/// best sellers, a live sales feed, stock-out forecasts and catalog health.
+///
+/// Figures refresh shortly after each event on the live stream (a sale, a
+/// product running low, a till syncing) and after a reconnect, when events
+/// may have been missed. A slow timer catches anything else.
 class DashboardPage extends ConsumerStatefulWidget {
   const DashboardPage({super.key});
 
@@ -21,17 +24,48 @@ class DashboardPage extends ConsumerStatefulWidget {
 
 class _DashboardPageState extends ConsumerState<DashboardPage> {
   Timer? _timer;
+  Timer? _debounce;
+  StreamSubscription<ServerEvent>? _events;
+  var _catalogStale = false;
+
+  /// Events arriving close together (a busy till, a synced batch) cause one refresh.
+  static const _settle = Duration(milliseconds: 1500);
 
   @override
   void initState() {
     super.initState();
-    _timer = Timer.periodic(const Duration(minutes: 1), (_) => _refresh());
+    _timer = Timer.periodic(const Duration(minutes: 5), (_) => _refresh());
+    ref.listenManual(liveEventsProvider, (_, live) {
+      unawaited(_events?.cancel());
+      _events = live.events.listen(_onEvent);
+    }, fireImmediately: true);
   }
 
   @override
   void dispose() {
     _timer?.cancel();
+    _debounce?.cancel();
+    unawaited(_events?.cancel());
     super.dispose();
+  }
+
+  void _onEvent(ServerEvent e) {
+    switch (e.type) {
+      case ServerEvent.saleCreated || ServerEvent.syncCompleted:
+        break;
+      case ServerEvent.stockLow || LiveEvents.reconnected:
+        // Catalog health shows stock status; plain sales don't change it.
+        _catalogStale = true;
+      default:
+        return;
+    }
+    _debounce?.cancel();
+    _debounce = Timer(_settle, () {
+      if (!mounted) return;
+      refreshAnalytics(ref);
+      if (_catalogStale) ref.invalidate(productListProvider(''));
+      _catalogStale = false;
+    });
   }
 
   void _refresh() {

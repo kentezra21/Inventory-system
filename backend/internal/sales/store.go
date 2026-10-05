@@ -14,14 +14,23 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/kentezra21/inventory-system/backend/internal/db"
+	"github.com/kentezra21/inventory-system/backend/internal/events"
 	"github.com/kentezra21/inventory-system/backend/internal/httpx"
 )
 
 type Store struct {
-	pool *pgxpool.Pool
+	pool   *pgxpool.Pool
+	events events.Publisher
 }
 
 func NewStore(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
+
+// WithEvents makes the store announce new sales, and the stock they leave
+// running low, on the live event stream.
+func (s *Store) WithEvents(p events.Publisher) *Store {
+	s.events = p
+	return s
+}
 
 // Create records a sale, its payments and the stock it takes off the shelf,
 // all in one transaction. Retrying with the same client_sale_id returns the
@@ -38,6 +47,7 @@ func (s *Store) Create(ctx context.Context, cashierID uuid.UUID, in CreateInput)
 		saleID uuid.UUID
 		change int64
 		after  []StockQty
+		low    []events.Stock
 	)
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		loc, err := resolveLocation(ctx, tx, in.LocationID)
@@ -104,6 +114,11 @@ func (s *Store) Create(ctx context.Context, cashierID uuid.UUID, in CreateInput)
 				needsReview = true
 			}
 			after = append(after, StockQty{ProductID: l.ProductID, Qty: qty, ReorderLevel: reorder})
+			if status, news := events.BecameLow(qty+l.Qty, qty, reorder); news {
+				low = append(low, events.Stock{
+					ProductID: l.ProductID, Name: l.Name, Qty: qty, ReorderLevel: reorder, Status: status,
+				})
+			}
 		}
 		if needsReview {
 			_, err = tx.Exec(ctx, `UPDATE sales SET needs_review = true WHERE id = $1`, saleID)
@@ -122,6 +137,16 @@ func (s *Store) Create(ctx context.Context, cashierID uuid.UUID, in CreateInput)
 	sale, err := s.Get(ctx, saleID)
 	sale.ChangeCents = &change
 	sale.StockAfter = after
+	if err == nil && s.events != nil {
+		s.events.Publish(ctx, events.SaleCreated, events.Sale{
+			SaleID: sale.ID, ReceiptNo: sale.ReceiptNo, LocationID: sale.LocationID, CashierID: sale.CashierID,
+			CashierName: sale.CashierName, TotalCents: sale.TotalCents, ItemCount: sale.ItemCount, Offline: in.Offline,
+			CreatedAt: sale.CreatedAt,
+		})
+		for _, st := range low {
+			s.events.Publish(ctx, events.StockLow, st)
+		}
+	}
 	return sale, err
 }
 
@@ -296,16 +321,27 @@ func (s *Store) Get(ctx context.Context, id uuid.UUID) (Sale, error) {
 }
 
 // Range filters sales by time and, optionally, cashier.
+// Range selects completed sales by time, and optionally by cashier and
+// location. Nil filters match everything.
 type Range struct {
-	From, To  time.Time
-	CashierID *uuid.UUID
+	From, To   time.Time
+	CashierID  *uuid.UUID
+	LocationID *uuid.UUID
 }
+
+// filter is the SQL for a Range over the aliased sales table `s`, using
+// placeholders $1..$4 (from, to, cashier_id, location_id).
+const filter = `s.created_at >= $1 AND s.created_at < $2
+		  AND ($3::uuid IS NULL OR s.cashier_id = $3) AND ($4::uuid IS NULL OR s.location_id = $4)`
+
+// args are the four placeholder values that go with filter.
+func (r Range) args() []any { return []any{r.From, r.To, r.CashierID, r.LocationID} }
 
 // List returns sale headers (without lines), newest first.
 func (s *Store) List(ctx context.Context, r Range, limit int) ([]Sale, error) {
 	rows, err := s.pool.Query(ctx, selectSale+`
-		WHERE s.created_at >= $1 AND s.created_at < $2 AND ($3::uuid IS NULL OR s.cashier_id = $3)
-		ORDER BY s.created_at DESC, s.receipt_no DESC LIMIT $4`, r.From, r.To, r.CashierID, limit)
+		WHERE `+filter+`
+		ORDER BY s.created_at DESC, s.receipt_no DESC LIMIT $5`, append(r.args(), limit)...)
 	if err != nil {
 		return nil, err
 	}
@@ -344,15 +380,12 @@ func (s *Store) Summary(ctx context.Context, r Range, withCost bool) (Summary, e
 	err := s.pool.QueryRow(ctx, `
 		SELECT count(*), COALESCE(sum(s.total_cents + s.discount_cents), 0), COALESCE(sum(s.discount_cents), 0),
 		       COALESCE(sum(s.total_cents), 0), COALESCE(sum(s.tax_cents), 0),
-		       COALESCE((SELECT sum(i.qty) FROM sale_items i JOIN sales x ON x.id = i.sale_id
-		                 WHERE x.status = 'completed' AND x.created_at >= $1 AND x.created_at < $2
-		                   AND ($3::uuid IS NULL OR x.cashier_id = $3)), 0)::float8,
-		       COALESCE((SELECT sum(round(i.unit_cost_cents * i.qty)) FROM sale_items i JOIN sales x ON x.id = i.sale_id
-		                 WHERE x.status = 'completed' AND x.created_at >= $1 AND x.created_at < $2
-		                   AND ($3::uuid IS NULL OR x.cashier_id = $3)), 0)::bigint
+		       COALESCE((SELECT sum(i.qty) FROM sale_items i JOIN sales s ON s.id = i.sale_id
+		                 WHERE s.status = 'completed' AND `+filter+`), 0)::float8,
+		       COALESCE((SELECT sum(round(i.unit_cost_cents * i.qty)) FROM sale_items i JOIN sales s ON s.id = i.sale_id
+		                 WHERE s.status = 'completed' AND `+filter+`), 0)::bigint
 		FROM sales s
-		WHERE s.status = 'completed' AND s.created_at >= $1 AND s.created_at < $2
-		  AND ($3::uuid IS NULL OR s.cashier_id = $3)`, r.From, r.To, r.CashierID,
+		WHERE s.status = 'completed' AND `+filter, r.args()...,
 	).Scan(&sum.SaleCount, &sum.GrossCents, &sum.DiscountCents, &sum.TotalCents, &sum.TaxCents, &sum.ItemCount, &cost)
 	if err != nil {
 		return sum, err
@@ -363,9 +396,8 @@ func (s *Store) Summary(ctx context.Context, r Range, withCost bool) (Summary, e
 	rows, err := s.pool.Query(ctx, `
 		SELECT p.method::text, sum(p.amount_cents), count(DISTINCT p.sale_id)
 		FROM payments p JOIN sales s ON s.id = p.sale_id
-		WHERE s.status = 'completed' AND s.created_at >= $1 AND s.created_at < $2
-		  AND ($3::uuid IS NULL OR s.cashier_id = $3)
-		GROUP BY p.method ORDER BY sum(p.amount_cents) DESC`, r.From, r.To, r.CashierID)
+		WHERE s.status = 'completed' AND `+filter+`
+		GROUP BY p.method ORDER BY sum(p.amount_cents) DESC`, r.args()...)
 	if err != nil {
 		return sum, err
 	}

@@ -99,3 +99,61 @@ func TestMiddleware(t *testing.T) {
 		})
 	}
 }
+
+func TestStreamTokens(t *testing.T) {
+	ts := NewTokenService(testSecret, time.Minute)
+	p := Principal{UserID: uuid.New(), Role: RoleOwner}
+	stream, _, err := ts.IssueStream(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	access, _, _ := ts.IssueAccess(p.UserID, p.Role)
+
+	if got, err := ts.ParseStream(stream); err != nil || got != p {
+		t.Fatalf("ParseStream = %+v, %v", got, err)
+	}
+	if _, err := ts.ParseAccess(stream); err == nil {
+		t.Fatal("stream token accepted as an access token")
+	}
+	if _, err := ts.ParseStream(access); err == nil {
+		t.Fatal("access token accepted as a stream token")
+	}
+	later := NewTokenService(testSecret, time.Minute)
+	later.now = func() time.Time { return time.Now().Add(StreamTokenTTL + time.Second) }
+	if _, err := later.ParseStream(stream); err == nil {
+		t.Fatal("expired stream token accepted")
+	}
+}
+
+func TestAuthenticateStream(t *testing.T) {
+	ts := NewTokenService(testSecret, time.Minute)
+	id := uuid.New()
+	stream, _, _ := ts.IssueStream(Principal{UserID: id, Role: RoleManager})
+	access, _, _ := ts.IssueAccess(id, RoleManager)
+
+	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	h := AuthenticateStream(ts)(RequireRole(RoleManager)(ok))
+
+	cases := []struct {
+		name, query, header string
+		want                int
+	}{
+		{"nothing", "", "", http.StatusUnauthorized},
+		{"stream token in query", "?token=" + stream, "", http.StatusNoContent},
+		{"access token in query", "?token=" + access, "", http.StatusUnauthorized},
+		{"access token in header", "", "Bearer " + access, http.StatusNoContent},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/"+c.query, nil)
+			if c.header != "" {
+				req.Header.Set("Authorization", c.header)
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != c.want {
+				t.Fatalf("status = %d, want %d", rec.Code, c.want)
+			}
+		})
+	}
+}

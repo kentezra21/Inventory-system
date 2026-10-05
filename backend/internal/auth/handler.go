@@ -85,6 +85,17 @@ func (h *Handler) Me(w http.ResponseWriter, r *http.Request) error {
 	return httpx.JSON(w, http.StatusOK, u)
 }
 
+// StreamToken issues a short-lived token for opening the event stream from a
+// browser (see AuthenticateStream).
+func (h *Handler) StreamToken(w http.ResponseWriter, r *http.Request) error {
+	p, _ := PrincipalFrom(r.Context())
+	token, exp, err := h.tokens.IssueStream(p)
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, map[string]any{"token": token, "expires_at": exp})
+}
+
 func (h *Handler) issue(w http.ResponseWriter, r *http.Request, u User) error {
 	access, exp, err := h.tokens.IssueAccess(u.ID, u.Role)
 	if err != nil {

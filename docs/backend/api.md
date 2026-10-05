@@ -31,16 +31,21 @@ The full contract is [`backend/api/openapi.yaml`](../../backend/api/openapi.yaml
 | `POST /api/v1/inventory/movements` | owner, admin, manager, stock_clerk | Receive or adjust stock for many products **atomically** |
 
 | `POST /api/v1/sales` | owner, admin, manager, cashier | Record a sale (idempotent on `client_sale_id`); deducts stock |
-| `GET /api/v1/sales?from=&to=&limit=` | selling roles | Sale headers, newest first. Cashiers see only their own. |
-| `GET /api/v1/sales/summary?from=&to=` | selling roles | End-of-day totals, discounts, takings by payment method (cost for managers) |
+| `GET /api/v1/sales?from=&to=&location_id=&limit=` | selling roles | Sale headers, newest first. Cashiers see only their own. |
+| `GET /api/v1/sales/summary?from=&to=&location_id=` | selling roles | End-of-day totals, discounts, takings by payment method (cost for managers) |
 | `GET /api/v1/sales/{id}` | selling roles | One sale with lines and payments (a receipt) |
 | `GET /api/v1/sync/catalog?since=&limit=` | selling roles | Catalog change feed for tills, with a cursor ([sync.md](sync.md)) |
 | `GET /api/v1/sync/stock` | selling roles | On-hand per tracked product |
 | `POST /api/v1/sync/sales` | selling roles | Upload up to 50 sales made at a till; per-sale `created` / `duplicate` / `rejected` |
 | `GET /api/v1/reports/daily?days=&utc_offset=` | owner, admin, manager | Revenue per day, grouped by the shop's clock |
+| `GET /api/v1/reports/hourly?from=&to=&utc_offset=` | owner, admin, manager | Revenue per hour of day |
+| `GET /api/v1/reports/by-cashier?from=&to=` | owner, admin, manager | Revenue per cashier |
+| `GET /api/v1/reports/by-location?from=&to=` | owner, admin, manager | Revenue per location |
 | `GET /api/v1/reports/top-products?from=&to=&limit=` | owner, admin, manager | Best sellers by revenue |
 | `GET /api/v1/reports/stock-value` | owner, admin, manager | Stock on hand valued at cost and at shelf price |
 | `GET /api/v1/reports/forecast?days=&cover=` | owner, admin, manager | Sales rate, days of stock left, stock-out date and suggested order per product |
+| `GET /api/v1/events/stream` | owner, admin, manager | Live events over SSE: `sale.created`, `stock.low`, `sync.completed` ([reports-and-events.md](reports-and-events.md)) |
+| `POST /api/v1/events/token` | owner, admin, manager | One-minute stream token for browsers: `GET /events/stream?token=…` |
 
 Product search puts names that **start with** the text first, so typing the first few letters finds a product.
 
@@ -66,8 +71,8 @@ Products also carry `reorder_level` (low at or below it; `0` = off) and `stock_q
 server works out the delta, and records a zero-delta row when it matches). Quantities allow 3 decimals. A batch that
 would leave any product below zero, or touches a product that doesn't track stock, is rejected as a whole (400).
 
-## Planned
-- Live events: `/reports/*`, `GET /events/stream` ([reports-and-events.md](reports-and-events.md))
+Every sales list and report also takes `location_id` and (for managers) `cashier_id`; see
+[reports-and-events.md](reports-and-events.md).
 
 ## Try it
 

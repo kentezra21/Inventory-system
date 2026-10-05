@@ -73,7 +73,13 @@ class StockAlertListener extends ConsumerStatefulWidget {
 
 class _StockAlertListenerState extends ConsumerState<StockAlertListener> {
   Timer? _timer;
+  StreamSubscription<ServerEvent>? _events;
+  DateTime _lastCheck = DateTime(0);
   bool _checking = false;
+
+  /// While the live stream is up it announces stock running low, so polling
+  /// only backs it up (e.g. a reorder level raised on a product).
+  static const _livePollEvery = Duration(minutes: 5);
 
   bool get _enabled => ref.read(authControllerProvider).value?.user.role.canViewDashboard ?? false;
 
@@ -83,19 +89,30 @@ class _StockAlertListenerState extends ConsumerState<StockAlertListener> {
     if (_enabled) {
       // Let the first frame settle before the first check.
       Future.microtask(_check);
-      _timer = Timer.periodic(widget.interval, (_) => _check());
+      _timer = Timer.periodic(widget.interval, (_) {
+        final live = ref.read(liveStatusProvider) == LiveStatus.live;
+        if (!live || DateTime.now().difference(_lastCheck) >= _livePollEvery) _check();
+      });
+      ref.listenManual(liveEventsProvider, (_, live) {
+        unawaited(_events?.cancel());
+        _events = live.events
+            .where((e) => e.type == ServerEvent.stockLow || e.type == LiveEvents.reconnected)
+            .listen((_) => _check());
+      }, fireImmediately: true);
     }
   }
 
   @override
   void dispose() {
     _timer?.cancel();
+    unawaited(_events?.cancel());
     super.dispose();
   }
 
   Future<void> _check() async {
     if (_checking || !mounted) return;
     _checking = true;
+    _lastCheck = DateTime.now();
     try {
       final alerts = await ref.read(stockAlertsProvider.notifier).check();
       if (mounted) alerts.forEach(_announce);

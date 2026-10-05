@@ -12,6 +12,7 @@ import (
 
 	"github.com/kentezra21/inventory-system/backend/internal/auth"
 	"github.com/kentezra21/inventory-system/backend/internal/db"
+	"github.com/kentezra21/inventory-system/backend/internal/events"
 	"github.com/kentezra21/inventory-system/backend/internal/httpx"
 	"github.com/kentezra21/inventory-system/backend/internal/products"
 	"github.com/kentezra21/inventory-system/backend/internal/sales"
@@ -26,11 +27,13 @@ const (
 type Handler struct {
 	products *products.Store
 	sales    *sales.Store
+	events   events.Publisher
 	now      func() time.Time
 }
 
-func NewHandler(p *products.Store, s *sales.Store) *Handler {
-	return &Handler{products: p, sales: s, now: time.Now}
+// NewHandler builds the sync handler; pub may be nil.
+func NewHandler(p *products.Store, s *sales.Store, pub events.Publisher) *Handler {
+	return &Handler{products: p, sales: s, events: pub, now: time.Now}
 }
 
 // Catalog pages through products changed since the cursor. Terminals loop
@@ -96,6 +99,12 @@ func (h *Handler) Sales(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	results := make([]Result, 0, len(body.Sales))
+	summary := events.Sync{UserID: p.UserID}
+	defer func() {
+		if h.events != nil && summary.Created+summary.Rejected > 0 {
+			h.events.Publish(r.Context(), events.SyncCompleted, summary)
+		}
+	}()
 	for _, up := range body.Sales {
 		res := Result{ClientSaleID: up.ClientSaleID}
 		sale, err := h.record(r, p, up)
@@ -105,11 +114,15 @@ func (h *Handler) Sales(w http.ResponseWriter, r *http.Request) error {
 			res.Status, res.Sale = "created", &sale
 			if sale.Duplicate {
 				res.Status = "duplicate"
+			} else {
+				summary.Created++
 			}
 		case errors.As(err, &he):
 			res.Status, res.Error = "rejected", he.Message
+			summary.Rejected++
 		case db.IsForeignKeyViolation(err):
 			res.Status, res.Error = "rejected", "unknown cashier or location"
+			summary.Rejected++
 		default:
 			// Database trouble: stop here. Sales already recorded come back
 			// as duplicates when the terminal retries.

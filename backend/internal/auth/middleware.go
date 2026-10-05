@@ -47,6 +47,28 @@ func Authenticate(tokens *TokenService) func(http.Handler) http.Handler {
 	}
 }
 
+// AuthenticateStream is Authenticate for the event stream: it also accepts a
+// stream token in the "token" query parameter, for browsers' EventSource.
+func AuthenticateStream(tokens *TokenService) func(http.Handler) http.Handler {
+	header := Authenticate(tokens)
+	return func(next http.Handler) http.Handler {
+		withHeader := header(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			raw := r.URL.Query().Get("token")
+			if raw == "" {
+				withHeader.ServeHTTP(w, r)
+				return
+			}
+			p, err := tokens.ParseStream(raw)
+			if err != nil {
+				httpx.WriteError(w, r, httpx.Unauthorized("invalid or expired stream token"))
+				return
+			}
+			next.ServeHTTP(w, r.WithContext(WithPrincipal(r.Context(), p)))
+		})
+	}
+}
+
 // RequireRole allows the request through only if the caller has one of roles.
 // It must run after Authenticate.
 func RequireRole(roles ...Role) func(http.Handler) http.Handler {

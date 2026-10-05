@@ -18,6 +18,9 @@ class DayRange {
   final DateTime from;
   final DateTime to;
 
+  /// The same length of time just before this one, for "vs. last period".
+  DayRange get previous => DayRange(from.subtract(to.difference(from)), from);
+
   Map<String, String> toQuery() => {'from': from.toUtc().toIso8601String(), 'to': to.toUtc().toIso8601String()};
 
   @override
@@ -26,6 +29,13 @@ class DayRange {
   @override
   int get hashCode => Object.hash(from, to);
 }
+
+/// Optional narrowing of a sales query. Managers may pick a cashier; a
+/// cashier is always limited to their own sales by the server.
+Map<String, String> _scope({String? locationId, String? cashierId}) => {
+  'location_id': ?locationId,
+  'cashier_id': ?cashierId,
+};
 
 class SalesApi {
   const SalesApi(this._dio);
@@ -44,14 +54,27 @@ class SalesApi {
   });
 
   /// Newest first. Cashiers only get their own sales.
-  Future<List<Sale>> list(DayRange range, {int limit = 50}) => _call(() async {
-    final res = await _dio.get<Map<String, dynamic>>('/sales', queryParameters: {...range.toQuery(), 'limit': limit});
+  Future<List<Sale>> list(DayRange range, {int limit = 50, String? locationId, String? cashierId}) => _call(() async {
+    final res = await _dio.get<Map<String, dynamic>>(
+      '/sales',
+      queryParameters: {
+        ...range.toQuery(),
+        ..._scope(locationId: locationId, cashierId: cashierId),
+        'limit': limit,
+      },
+    );
     return (res.data!['items'] as List).map((e) => Sale.fromJson(e as Map<String, dynamic>)).toList();
   });
 
   /// Cashiers get their own totals; managers get everyone's, with cost.
-  Future<SalesSummary> summary(DayRange range) => _call(() async {
-    final res = await _dio.get<Map<String, dynamic>>('/sales/summary', queryParameters: range.toQuery());
+  Future<SalesSummary> summary(DayRange range, {String? locationId, String? cashierId}) => _call(() async {
+    final res = await _dio.get<Map<String, dynamic>>(
+      '/sales/summary',
+      queryParameters: {
+        ...range.toQuery(),
+        ..._scope(locationId: locationId, cashierId: cashierId),
+      },
+    );
     return SalesSummary.fromJson(res.data!);
   });
 
@@ -72,21 +95,73 @@ class ReportsApi {
 
   /// One entry per day for the last [days] days, grouped in the device's
   /// time zone.
-  Future<List<DayTotal>> daily({int days = 14}) => _call(() async {
+  Future<List<DayTotal>> daily({int days = 14, String? locationId, String? cashierId}) => _call(() async {
     final res = await _dio.get<Map<String, dynamic>>(
       '/reports/daily',
-      queryParameters: {'days': days, 'utc_offset': DateTime.now().timeZoneOffset.inMinutes},
+      queryParameters: {
+        'days': days,
+        ..._clock(),
+        ..._scope(locationId: locationId, cashierId: cashierId),
+      },
     );
     return (res.data!['items'] as List).map((e) => DayTotal.fromJson(e as Map<String, dynamic>)).toList();
   });
 
-  Future<List<TopProduct>> topProducts(DayRange range, {int limit = 5}) => _call(() async {
+  /// Revenue per hour of the day (24 entries) for the sales in [range],
+  /// grouped in the device's time zone. Over several days, each hour sums
+  /// across the days.
+  Future<List<HourTotal>> hourly(DayRange range, {String? locationId, String? cashierId}) => _call(() async {
     final res = await _dio.get<Map<String, dynamic>>(
-      '/reports/top-products',
-      queryParameters: {...range.toQuery(), 'limit': limit},
+      '/reports/hourly',
+      queryParameters: {
+        ...range.toQuery(),
+        ..._clock(),
+        ..._scope(locationId: locationId, cashierId: cashierId),
+      },
     );
-    return (res.data!['items'] as List).map((e) => TopProduct.fromJson(e as Map<String, dynamic>)).toList();
+    return (res.data!['items'] as List).map((e) => HourTotal.fromJson(e as Map<String, dynamic>)).toList();
   });
+
+  /// Each cashier's sales in [range], biggest first.
+  Future<List<GroupTotal>> byCashier(DayRange range, {String? locationId}) => _call(() async {
+    final res = await _dio.get<Map<String, dynamic>>(
+      '/reports/by-cashier',
+      queryParameters: {
+        ...range.toQuery(),
+        ..._scope(locationId: locationId),
+      },
+    );
+    return (res.data!['items'] as List).map((e) => GroupTotal.fromJson(e as Map<String, dynamic>)).toList();
+  });
+
+  /// Each location's sales in [range], biggest first. [locationId] narrows
+  /// it to one location, so a filtered dashboard stays consistent.
+  Future<List<GroupTotal>> byLocation(DayRange range, {String? locationId, String? cashierId}) => _call(() async {
+    final res = await _dio.get<Map<String, dynamic>>(
+      '/reports/by-location',
+      queryParameters: {
+        ...range.toQuery(),
+        ..._scope(locationId: locationId, cashierId: cashierId),
+      },
+    );
+    return (res.data!['items'] as List).map((e) => GroupTotal.fromJson(e as Map<String, dynamic>)).toList();
+  });
+
+  Future<List<TopProduct>> topProducts(DayRange range, {int limit = 5, String? locationId, String? cashierId}) =>
+      _call(() async {
+        final res = await _dio.get<Map<String, dynamic>>(
+          '/reports/top-products',
+          queryParameters: {
+            ...range.toQuery(),
+            ..._scope(locationId: locationId, cashierId: cashierId),
+            'limit': limit,
+          },
+        );
+        return (res.data!['items'] as List).map((e) => TopProduct.fromJson(e as Map<String, dynamic>)).toList();
+      });
+
+  /// Days and hours follow the device's clock, not UTC.
+  Map<String, Object> _clock() => {'utc_offset': DateTime.now().timeZoneOffset.inMinutes};
 
   Future<StockValue> stockValue() => _call(() async {
     final res = await _dio.get<Map<String, dynamic>>('/reports/stock-value');

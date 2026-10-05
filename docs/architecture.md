@@ -52,4 +52,4 @@
 | 4 | Inventory MVP: product list/search/edit, receive & adjust stock, stock levels | done |
 | 5 | POS online: checkout with discounts, payments, receipts, end-of-day, `POST /sales` | done |
 | 6 | POS offline: drift DB, catalog delta sync, sales outbox, `/sync/*` | done |
-| 7 | Dashboard: `/reports/*`, SSE `/events/stream`, dashboard UI | partly done: reports, charts, forecast and low-stock alerts (polling); SSE live feed and FCM push remain |
+| 7 | Dashboard: `/reports/*`, SSE `/events/stream`, dashboard UI | done: reports (daily, hourly, by cashier, by location, top products, stock value, forecast), period and location filters, SSE live feed and event-driven low-stock alerts. FCM push (app closed) waits on a Firebase project |

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:core/core.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -12,7 +14,11 @@ import 'package:inventory_app/router.dart';
 /// phone sizes, in light and dark mode, so layout overflows fail the test.
 void main() {
   late _RecordingNotifier notifications;
-  setUp(() => notifications = _RecordingNotifier());
+  late _ScriptedEvents events;
+  setUp(() {
+    notifications = _RecordingNotifier();
+    events = _ScriptedEvents();
+  });
 
   Future<ProviderContainer> pumpApp(WidgetTester tester, Size size, {String email = 'owner@shop.com'}) async {
     tester.view.physicalSize = size;
@@ -24,6 +30,8 @@ void main() {
       overrides: [
         tokenStorageProvider.overrideWithValue(InMemoryTokenStorage()),
         systemNotifierProvider.overrideWithValue(notifications),
+        // A scripted stream: the real one holds timers open past the test.
+        eventsApiProvider.overrideWithValue(events),
         apiClientProvider.overrideWith(
           (ref) => ApiClient(
             baseUrl: 'http://demo',
@@ -65,6 +73,8 @@ void main() {
         expect(find.textContaining('Good'), findsOneWidget);
         await visit(tester, c, '/dashboard');
         expect(find.text('Sales, last 14 days'), findsOneWidget);
+        await tester.scrollUntilVisible(find.text('Sales by hour'), 300, scrollable: find.byType(Scrollable).first);
+        expect(find.text('Sales by cashier'), findsOneWidget);
         await tester.scrollUntilVisible(find.text('Needs attention'), 300, scrollable: find.byType(Scrollable).first);
         expect(find.text('Needs attention'), findsOneWidget);
 
@@ -201,6 +211,79 @@ void main() {
     expect(alerts!.single, isA<NewlyLow>().having((a) => a.level.name, 'name', 'Fresh Milk 500ml'));
   });
 
+  testWidgets('the dashboard shows sales as they come in', (tester) async {
+    final c = await pumpApp(tester, const Size(1440, 900));
+    await signIn(tester, c, 'owner@shop.com');
+    await visit(tester, c, '/dashboard');
+    await tester.scrollUntilVisible(find.text('Live sales'), 300, scrollable: find.byType(Scrollable).first);
+    expect(find.text('Live'), findsOneWidget);
+    expect(find.text('No sales yet today. They’ll appear here as they ring up.'), findsOneWidget);
+
+    events.push(
+      ServerEvent(ServerEvent.saleCreated, {
+        'sale_id': 'live-1',
+        'receipt_no': 4242,
+        'cashier_name': 'Till Two',
+        'total_cents': 23200,
+        'item_count': 3,
+        'offline': true,
+        'created_at': DateTime.now().toUtc().toIso8601String(),
+      }),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Receipt #4242'), findsOneWidget);
+    expect(find.text('3 items · Till Two'), findsOneWidget);
+    expect(find.text('Synced'), findsOneWidget);
+
+    // A dropped connection shows as reconnecting until the stream is back.
+    events.drop();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('Reconnecting…'), findsOneWidget);
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.pump(const Duration(seconds: 2)); // the first retry waits a second
+    await tester.pumpAndSettle();
+    expect(find.text('Live'), findsOneWidget);
+    expect(events.connections, 2);
+  });
+
+  testWidgets('the dashboard filters by period and location', (tester) async {
+    final c = await pumpApp(tester, const Size(1440, 900));
+    await signIn(tester, c, 'owner@shop.com');
+    await visit(tester, c, '/dashboard');
+    expect(find.text('Sales today'), findsOneWidget);
+    expect(find.text('Revenue, today'), findsOneWidget);
+
+    // Last week: both tills and both cashiers sold something.
+    await tester.tap(find.widgetWithText(ChoiceChip, '7 days'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await tester.pumpAndSettle();
+    expect(find.text('Sales, last 7 days'), findsOneWidget);
+    expect(find.text('Revenue, the last 7 days'), findsOneWidget);
+    expect(find.textContaining('A typical day across the last 7 days · busiest at'), findsOneWidget);
+    expect(find.text('Grace (Cashier)'), findsOneWidget);
+    expect(find.text('Amina (Manager)'), findsOneWidget);
+
+    // Only the kiosk: the manager never works there.
+    await tester.tap(find.text('All locations'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Market Kiosk'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await tester.pumpAndSettle();
+    expect(find.text('Market Kiosk'), findsOneWidget); // the chip
+    expect(find.text('Grace (Cashier)'), findsOneWidget);
+    expect(find.text('Amina (Manager)'), findsNothing);
+
+    final segment = find.widgetWithText(SegmentedButton<bool>, 'Location');
+    await tester.ensureVisible(segment);
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(of: segment, matching: find.text('Location')));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await tester.pumpAndSettle();
+    expect(find.text('Sales by location'), findsOneWidget);
+    expect(find.text('Market Kiosk'), findsNWidgets(2)); // the chip and the only row
+    expect(find.text('Main Store'), findsNothing);
+  });
+
   testWidgets('clerks are not sent stock alerts', (tester) async {
     final c = await pumpApp(tester, const Size(1440, 900));
     await signIn(tester, c, 'clerk@shop.com');
@@ -208,6 +291,37 @@ void main() {
     await tester.pumpAndSettle();
     expect(notifications.shown, isEmpty);
   });
+}
+
+/// Each connection says "ready" straight away, then relays what the test pushes.
+class _ScriptedEvents extends EventsApi {
+  _ScriptedEvents() : super(Dio());
+
+  final _open = <StreamController<ServerEvent>>[];
+  var connections = 0;
+
+  @override
+  Stream<ServerEvent> connect() {
+    connections++;
+    final c = StreamController<ServerEvent>()..add(const ServerEvent(ServerEvent.ready, {}));
+    _open.add(c);
+    return c.stream;
+  }
+
+  void push(ServerEvent e) {
+    for (final c in _open) {
+      if (!c.isClosed) c.add(e);
+    }
+  }
+
+  void drop() {
+    for (final c in _open) {
+      c
+        ..addError(const ApiException('dropped'))
+        ..close();
+    }
+    _open.clear();
+  }
 }
 
 class _RecordingNotifier implements SystemNotifier {

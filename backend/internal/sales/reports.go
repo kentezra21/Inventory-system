@@ -19,7 +19,8 @@ type DayTotal struct {
 
 // Daily returns one row per day for the last `days` days (today included),
 // with days grouped by the caller's UTC offset so "today" is the shop's day.
-func (s *Store) Daily(ctx context.Context, days, offsetMinutes int, now time.Time) ([]DayTotal, error) {
+// Only the cashier and location of `r` are used; its times are ignored.
+func (s *Store) Daily(ctx context.Context, days, offsetMinutes int, now time.Time, r Range) ([]DayTotal, error) {
 	rows, err := s.pool.Query(ctx, `
 		WITH bounds AS (
 			SELECT (($1::timestamptz + make_interval(mins => $2)) AT TIME ZONE 'UTC')::date AS today
@@ -30,7 +31,8 @@ func (s *Store) Daily(ctx context.Context, days, offsetMinutes int, now time.Tim
 		FROM series d
 		LEFT JOIN sales s ON s.status = 'completed'
 		     AND ((s.created_at + make_interval(mins => $2)) AT TIME ZONE 'UTC')::date = d.day
-		GROUP BY d.day ORDER BY d.day`, now, offsetMinutes, days)
+		     AND ($4::uuid IS NULL OR s.cashier_id = $4) AND ($5::uuid IS NULL OR s.location_id = $5)
+		GROUP BY d.day ORDER BY d.day`, now, offsetMinutes, days, r.CashierID, r.LocationID)
 	if err != nil {
 		return nil, err
 	}
@@ -51,9 +53,9 @@ func (s *Store) TopProducts(ctx context.Context, r Range, limit int) ([]TopProdu
 	rows, err := s.pool.Query(ctx, `
 		SELECT i.product_id, p.name, sum(i.qty)::float8, sum(i.line_total_cents)::bigint
 		FROM sale_items i JOIN sales s ON s.id = i.sale_id JOIN products p ON p.id = i.product_id
-		WHERE s.status = 'completed' AND s.created_at >= $1 AND s.created_at < $2
+		WHERE s.status = 'completed' AND `+filter+`
 		GROUP BY i.product_id, p.name
-		ORDER BY sum(i.line_total_cents) DESC, p.name LIMIT $3`, r.From, r.To, limit)
+		ORDER BY sum(i.line_total_cents) DESC, p.name LIMIT $5`, append(r.args(), limit)...)
 	if err != nil {
 		return nil, err
 	}
@@ -63,6 +65,74 @@ func (s *Store) TopProducts(ctx context.Context, r Range, limit int) ([]TopProdu
 	})
 	if items == nil {
 		items = []TopProduct{}
+	}
+	return items, err
+}
+
+type HourTotal struct {
+	Hour       int   `json:"hour"` // 0-23 on the shop's clock
+	TotalCents int64 `json:"total_cents"`
+	SaleCount  int   `json:"sale_count"`
+}
+
+// Hourly sums the sales in `r` by hour of day (24 rows, zero-filled). Over a
+// range longer than a day it shows the shape of a typical day.
+func (s *Store) Hourly(ctx context.Context, r Range, offsetMinutes int) ([]HourTotal, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT h, COALESCE(sum(s.total_cents), 0)::bigint, count(s.id)
+		FROM generate_series(0, 23) h
+		LEFT JOIN sales s ON s.status = 'completed' AND `+filter+`
+		     AND extract(hour FROM (s.created_at + make_interval(mins => $5)) AT TIME ZONE 'UTC') = h
+		GROUP BY h ORDER BY h`, append(r.args(), offsetMinutes)...)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (HourTotal, error) {
+		var t HourTotal
+		return t, row.Scan(&t.Hour, &t.TotalCents, &t.SaleCount)
+	})
+}
+
+// GroupTotal is one cashier's or one location's share of the sales in a range.
+type GroupTotal struct {
+	ID         uuid.UUID `json:"id"`
+	Name       string    `json:"name"`
+	TotalCents int64     `json:"total_cents"`
+	SaleCount  int       `json:"sale_count"`
+	ItemCount  float64   `json:"item_count"`
+}
+
+// GroupBy names what a breakdown is split by.
+type GroupBy string
+
+const (
+	ByCashier  GroupBy = "cashier"
+	ByLocation GroupBy = "location"
+)
+
+// Breakdown splits the sales in `r` per cashier or per location, biggest
+// first. Cashiers and locations without sales in the range are left out.
+func (s *Store) Breakdown(ctx context.Context, r Range, by GroupBy) ([]GroupTotal, error) {
+	join := `JOIN users g ON g.id = s.cashier_id`
+	if by == ByLocation {
+		join = `JOIN locations g ON g.id = s.location_id`
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT g.id, g.name, sum(s.total_cents)::bigint, count(s.id),
+		       COALESCE(sum((SELECT sum(i.qty) FROM sale_items i WHERE i.sale_id = s.id)), 0)::float8
+		FROM sales s `+join+`
+		WHERE s.status = 'completed' AND `+filter+`
+		GROUP BY g.id, g.name
+		ORDER BY sum(s.total_cents) DESC, g.name`, r.args()...)
+	if err != nil {
+		return nil, err
+	}
+	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (GroupTotal, error) {
+		var g GroupTotal
+		return g, row.Scan(&g.ID, &g.Name, &g.TotalCents, &g.SaleCount, &g.ItemCount)
+	})
+	if items == nil {
+		items = []GroupTotal{}
 	}
 	return items, err
 }

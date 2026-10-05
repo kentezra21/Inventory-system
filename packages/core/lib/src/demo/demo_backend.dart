@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
@@ -14,25 +15,42 @@ import 'package:dio/dio.dart';
 ///
 /// Stock lives at one location, seeded with opening stock so some products
 /// are low or out.
+///
+/// The live event stream works too: sales and stock changes made through
+/// the demo are announced, and while a dashboard is connected a simulated
+/// walk-in customer buys something every [walkInEvery].
 class DemoBackend implements HttpClientAdapter {
-  DemoBackend({this.latency = const Duration(milliseconds: 250)}) {
+  DemoBackend({this.latency = const Duration(milliseconds: 250), this.walkInEvery = const Duration(seconds: 20)}) {
     for (final p in _seed) {
       final product = _create(p);
       final opening = (p['opening'] as num).toDouble();
       if (opening > 0) _move(product['id'] as String, 'receive', opening, 'Opening stock', 'owner');
     }
     _seedSalesHistory();
+    _pendingLow.clear();
   }
 
   final Duration latency;
+  final Duration walkInEvery;
   final _products = <String, Map<String, dynamic>>{};
   final _barcodes = <String, String>{}; // barcode → product id
   final _movements = <Map<String, dynamic>>[]; // oldest first
   final _sales = <Map<String, dynamic>>[]; // oldest first; created_at kept as DateTime
   var _receiptNo = 1000;
+  final _rng = Random();
+  final _pendingLow = <Map<String, dynamic>>[]; // stock.low payloads, sent after the change
+  Timer? _walkIn;
+  late final _live = StreamController<String>.broadcast(
+    onListen: () => _walkIn = Timer.periodic(walkInEvery, (_) => _simulateWalkIn()),
+    onCancel: () => _walkIn?.cancel(),
+  );
   var _nextId = 1;
 
   static const _location = {'id': 'demo-loc-1', 'name': 'Main Store', 'kind': 'store'};
+
+  /// A second till with no stock of its own, so sales can be split by location.
+  static const _kiosk = {'id': 'demo-loc-2', 'name': 'Market Kiosk', 'kind': 'kiosk'};
+  static const _locations = [_location, _kiosk];
 
   /// Barcodes in the demo catalog, handy for typing into the scan field.
   static List<String> get sampleBarcodes => [for (final p in _seed) ...(p['barcodes'] as List).cast<String>()];
@@ -57,10 +75,25 @@ class DemoBackend implements HttpClientAdapter {
 
     if (method == 'GET' && path == '/me') return _json(200, _user(role));
 
+    if (path == '/events/stream' || path == '/events/token') {
+      if (role == 'stock_clerk' || role == 'cashier') return _forbidden();
+      if (method == 'POST') {
+        return _json(200, {
+          'token': 'demo-stream',
+          'expires_at': DateTime.now().add(const Duration(minutes: 1)).toUtc().toIso8601String(),
+        });
+      }
+      return ResponseBody(
+        _sse(),
+        200,
+        headers: {
+          Headers.contentTypeHeader: ['text/event-stream'],
+        },
+      );
+    }
+
     if (method == 'GET' && path == '/locations') {
-      return _json(200, {
-        'items': [_location],
-      });
+      return _json(200, {'items': _locations});
     }
     if (path == '/inventory/levels' && method == 'GET') return _levels(options.uri.queryParameters);
     if (path == '/inventory/movements') {
@@ -108,9 +141,16 @@ class DemoBackend implements HttpClientAdapter {
     if (segments.isNotEmpty && segments.first == 'reports') {
       if (role == 'stock_clerk' || role == 'cashier') return _forbidden();
       final q = options.uri.queryParameters;
+      final offset = int.tryParse(q['utc_offset'] ?? '') ?? 0;
       switch (segments.elementAtOrNull(1)) {
         case 'daily':
-          return _daily(int.tryParse(q['days'] ?? '') ?? 14, int.tryParse(q['utc_offset'] ?? '') ?? 0);
+          return _daily(int.tryParse(q['days'] ?? '') ?? 14, offset, _salesBy(q, null));
+        case 'hourly':
+          return _hourly(_salesIn(q, null), offset);
+        case 'by-cashier':
+          return _breakdown(_salesIn(q, null), 'cashier');
+        case 'by-location':
+          return _breakdown(_salesIn(q, null), 'location');
         case 'top-products':
           return _top(_salesIn(q, null), int.tryParse(q['limit'] ?? '') ?? 10);
         case 'stock-value':
@@ -299,6 +339,18 @@ class DemoBackend implements HttpClientAdapter {
   Map<String, dynamic> _move(String productId, String type, double delta, String note, String role) {
     final p = _products[productId]!;
     final after = _round((p['stock_qty'] as num).toDouble() + delta);
+    final reorder = (p['reorder_level'] as num).toDouble();
+    final was = _stockRank((p['stock_qty'] as num).toDouble(), reorder);
+    final now = _stockRank(after, reorder);
+    if (now > was) {
+      _pendingLow.add({
+        'product_id': productId,
+        'name': p['name'],
+        'qty': after,
+        'reorder_level': reorder,
+        'status': now == 2 ? 'out' : 'low',
+      });
+    }
     p['stock_qty'] = after;
     final user = _user(role);
     final m = {
@@ -319,6 +371,54 @@ class DemoBackend implements HttpClientAdapter {
   }
 
   static double _round(double v) => (v * 1000).round() / 1000;
+
+  /// 0 fine, 1 low, 2 out: the server's rule.
+  static int _stockRank(double qty, double reorder) => qty <= 0 ? 2 : (qty <= reorder ? 1 : 0);
+
+  // Live events ---------------------------------------------------------------
+
+  Stream<Uint8List> _sse() async* {
+    yield utf8.encode('retry: 3000\nevent: ready\ndata: {}\n\n');
+    yield* _live.stream.map(utf8.encode);
+  }
+
+  void _emit(String type, Map<String, dynamic> data) {
+    if (_live.hasListener) _live.add('event: $type\ndata: ${jsonEncode(data)}\n\n');
+  }
+
+  void _flushLow() {
+    for (final x in _pendingLow) {
+      _emit('stock.low', x);
+    }
+    _pendingLow.clear();
+  }
+
+  /// A customer buys one to three things off the shelf.
+  void _simulateWalkIn() {
+    final shelf = _products.values
+        .where((p) => p['active'] == true && (p['track_stock'] != true || (p['stock_qty'] as num) > 1))
+        .toList();
+    if (shelf.isEmpty) return;
+    shelf.shuffle(_rng);
+    final items = [
+      for (final p in shelf.take(1 + _rng.nextInt(3))) {'product_id': p['id'], 'qty': 1 + _rng.nextInt(2)},
+    ];
+    final total = items.fold<int>(
+      0,
+      (a, it) => a + (_products[it['product_id']]!['price_cents'] as int) * (it['qty'] as int),
+    );
+    _sell({
+      'client_sale_id': 'walk-in-${DateTime.now().microsecondsSinceEpoch}',
+      if (_rng.nextInt(3) == 0) 'location_id': _kiosk['id'],
+      'items': items,
+      'payments': [
+        {
+          'method': ['cash', 'mobile', 'card'][_rng.nextInt(3)],
+          'amount_cents': total,
+        },
+      ],
+    }, 'cashier');
+  }
 
   ResponseBody _record(Map<String, dynamic> body, String role) {
     final type = body['type'];
@@ -352,9 +452,9 @@ class DemoBackend implements HttpClientAdapter {
       }
       deltas[id] = _round(delta);
     }
-    return _json(201, {
-      'items': [for (final MapEntry(:key, :value) in deltas.entries) _move(key, type as String, value, note, role)],
-    });
+    final moved = [for (final MapEntry(:key, :value) in deltas.entries) _move(key, type as String, value, note, role)];
+    _flushLow();
+    return _json(201, {'items': moved});
   }
 
   ResponseBody _levels(Map<String, String> query) {
@@ -416,6 +516,7 @@ class DemoBackend implements HttpClientAdapter {
       final day = DateTime(today.year, today.month, today.day).subtract(Duration(days: d));
       final count = 6 + rng.nextInt(9) + (day.weekday >= DateTime.friday ? 4 : 0);
       for (var i = 0; i < count; i++) {
+        final atKiosk = rng.nextInt(10) < 3;
         final at = day.add(Duration(hours: 8 + rng.nextInt(11), minutes: rng.nextInt(60)));
         final lines = <Map<String, dynamic>>[];
         for (final p in (products.toList()..shuffle(rng)).take(1 + rng.nextInt(3))) {
@@ -434,8 +535,9 @@ class DemoBackend implements HttpClientAdapter {
               'reference': '',
             },
           ],
-          role: rng.nextBool() ? 'cashier' : 'manager',
+          role: atKiosk || rng.nextBool() ? 'cashier' : 'manager',
           at: at.toUtc(),
+          locationId: atKiosk ? _kiosk['id'] : null,
         );
       }
     }
@@ -458,6 +560,7 @@ class DemoBackend implements HttpClientAdapter {
     required List<Map<String, dynamic>> payments,
     required String role,
     required DateTime at,
+    String? locationId,
   }) {
     final gross = lines.fold<int>(0, (a, l) => a + (l['line_total_cents'] as int));
     final total = gross - discount;
@@ -474,7 +577,7 @@ class DemoBackend implements HttpClientAdapter {
       'id': 'demo-s${_sales.length + 1}',
       'client_sale_id': clientId,
       'receipt_no': ++_receiptNo,
-      'location_id': _location['id'],
+      'location_id': _locations.any((l) => l['id'] == locationId) ? locationId : _location['id'],
       'cashier_id': user['id'],
       'cashier_name': user['name'],
       'subtotal_cents': total - tax,
@@ -544,6 +647,11 @@ class DemoBackend implements HttpClientAdapter {
           'sale': json,
         },
       });
+    }
+    final created = results.where((r) => r['status'] == 'created').length;
+    final rejected = results.where((r) => r['status'] == 'rejected').length;
+    if (created + rejected > 0) {
+      _emit('sync.completed', {'user_id': 'demo-$role', 'created': created, 'rejected': rejected});
     }
     return _json(200, {'results': results});
   }
@@ -620,6 +728,7 @@ class DemoBackend implements HttpClientAdapter {
       payments: stored,
       role: role,
       at: (offline ? DateTime.tryParse(body['created_at']?.toString() ?? '')?.toUtc() : null) ?? DateTime.now().toUtc(),
+      locationId: body['location_id']?.toString(),
     );
     if (unsettled) sale['needs_review'] = true;
     final after = <Map<String, dynamic>>[];
@@ -630,17 +739,41 @@ class DemoBackend implements HttpClientAdapter {
       if ((m['qty_after'] as double) < 0) sale['needs_review'] = true;
       after.add({'product_id': p['id'], 'qty': m['qty_after'], 'reorder_level': p['reorder_level']});
     }
+    _emit('sale.created', {
+      'sale_id': sale['id'],
+      'receipt_no': sale['receipt_no'],
+      'location_id': sale['location_id'],
+      'cashier_id': sale['cashier_id'],
+      'cashier_name': sale['cashier_name'],
+      'total_cents': sale['total_cents'],
+      'item_count': sale['item_count'],
+      'offline': offline,
+      'created_at': (sale['created_at'] as DateTime).toIso8601String(),
+    });
+    _flushLow();
     return _json(201, {..._saleJson(sale), 'change_cents': changeDue, 'stock_after': after});
   }
 
+  /// Sales within the query's from/to (default: the last 24 hours) that also
+  /// pass [_salesBy].
   Iterable<Map<String, dynamic>> _salesIn(Map<String, String> q, String? cashierId) {
     final now = DateTime.now();
     final from = DateTime.tryParse(q['from'] ?? '') ?? now.subtract(const Duration(days: 1));
     final to = DateTime.tryParse(q['to'] ?? '') ?? now.add(const Duration(minutes: 1));
-    return _sales.where((x) {
+    return _salesBy(q, cashierId).where((x) {
       final at = x['created_at'] as DateTime;
-      return !at.isBefore(from) && at.isBefore(to) && (cashierId == null || x['cashier_id'] == cashierId);
+      return !at.isBefore(from) && at.isBefore(to);
     });
+  }
+
+  /// Sales by the query's cashier_id and location_id, at any time. [cashierId]
+  /// (the caller, when they're a cashier) overrides the query.
+  Iterable<Map<String, dynamic>> _salesBy(Map<String, String> q, String? cashierId) {
+    final cashier = cashierId ?? q['cashier_id'];
+    final location = q['location_id'];
+    return _sales.where(
+      (x) => (cashier == null || x['cashier_id'] == cashier) && (location == null || x['location_id'] == location),
+    );
   }
 
   Map<String, dynamic> _summary(Iterable<Map<String, dynamic>> sales, {required bool withCost}) {
@@ -673,12 +806,12 @@ class DemoBackend implements HttpClientAdapter {
     };
   }
 
-  ResponseBody _daily(int days, int offsetMinutes) {
+  ResponseBody _daily(int days, int offsetMinutes, Iterable<Map<String, dynamic>> sales) {
     final local = DateTime.now().toUtc().add(Duration(minutes: offsetMinutes));
     final today = DateTime.utc(local.year, local.month, local.day);
     String key(DateTime d) => d.toIso8601String().substring(0, 10);
     final totals = <String, (int, int)>{};
-    for (final x in _sales) {
+    for (final x in sales) {
       final k = key((x['created_at'] as DateTime).toUtc().add(Duration(minutes: offsetMinutes)));
       final (t, c) = totals[k] ?? (0, 0);
       totals[k] = (t + (x['total_cents'] as int), c + 1);
@@ -691,6 +824,39 @@ class DemoBackend implements HttpClientAdapter {
             final (t, c) = totals[k] ?? (0, 0);
             return {'date': k, 'total_cents': t, 'sale_count': c};
           }(),
+      ],
+    });
+  }
+
+  ResponseBody _hourly(Iterable<Map<String, dynamic>> sales, int offsetMinutes) {
+    final totals = List.filled(24, (0, 0));
+    for (final x in sales) {
+      final h = (x['created_at'] as DateTime).toUtc().add(Duration(minutes: offsetMinutes)).hour;
+      final (t, c) = totals[h];
+      totals[h] = (t + (x['total_cents'] as int), c + 1);
+    }
+    return _json(200, {
+      'items': [
+        for (final (h, (t, c)) in totals.indexed) {'hour': h, 'total_cents': t, 'sale_count': c},
+      ],
+    });
+  }
+
+  /// Sales split per cashier or per location, biggest first.
+  ResponseBody _breakdown(Iterable<Map<String, dynamic>> sales, String by) {
+    final groups = <String, (String, int, int, double)>{};
+    for (final x in sales) {
+      final id = x['${by}_id'] as String;
+      final name = by == 'cashier' ? x['cashier_name'] as String : _locations.firstWhere((l) => l['id'] == id)['name']!;
+      final (n, t, c, q) = groups[id] ?? (name, 0, 0, 0.0);
+      groups[id] = (n, t + (x['total_cents'] as int), c + 1, q + (x['item_count'] as double));
+    }
+    final rows = groups.entries.toList()..sort((a, b) => b.value.$2 - a.value.$2);
+    return _json(200, {
+      'by': by,
+      'items': [
+        for (final MapEntry(:key, :value) in rows)
+          {'id': key, 'name': value.$1, 'total_cents': value.$2, 'sale_count': value.$3, 'item_count': value.$4},
       ],
     });
   }

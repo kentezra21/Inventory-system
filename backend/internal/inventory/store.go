@@ -10,14 +10,23 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/kentezra21/inventory-system/backend/internal/events"
 	"github.com/kentezra21/inventory-system/backend/internal/httpx"
 )
 
 type Store struct {
-	pool *pgxpool.Pool
+	pool   *pgxpool.Pool
+	events events.Publisher
 }
 
 func NewStore(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
+
+// WithEvents makes the store announce stock that a movement leaves running
+// low on the live event stream.
+func (s *Store) WithEvents(p events.Publisher) *Store {
+	s.events = p
+	return s
+}
 
 func (s *Store) Locations(ctx context.Context) ([]Location, error) {
 	rows, err := s.pool.Query(ctx, `SELECT id, name, kind FROM locations WHERE active ORDER BY created_at, name`)
@@ -53,7 +62,10 @@ func (s *Store) Record(ctx context.Context, userID uuid.UUID, in BatchInput) ([]
 	items := slices.Clone(in.Items)
 	slices.SortFunc(items, func(a, b ItemInput) int { return cmp.Compare(a.ProductID.String(), b.ProductID.String()) })
 
-	var out []Movement
+	var (
+		out []Movement
+		low []events.Stock
+	)
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		loc, err := resolveLocation(ctx, tx, in.LocationID)
 		if err != nil {
@@ -65,9 +77,14 @@ func (s *Store) Record(ctx context.Context, userID uuid.UUID, in BatchInput) ([]
 			return err
 		}
 		for _, it := range items {
-			m, err := recordOne(ctx, tx, loc, userID, in.Type, in.Note, it)
+			m, reorder, err := recordOne(ctx, tx, loc, userID, in.Type, in.Note, it)
 			if err != nil {
 				return err
+			}
+			if status, news := events.BecameLow(m.QtyAfter-m.Delta, m.QtyAfter, reorder); news {
+				low = append(low, events.Stock{
+					ProductID: m.ProductID, Name: m.ProductName, Qty: m.QtyAfter, ReorderLevel: reorder, Status: status,
+				})
 			}
 			m.UserName = userName
 			out = append(out, m)
@@ -76,6 +93,11 @@ func (s *Store) Record(ctx context.Context, userID uuid.UUID, in BatchInput) ([]
 	})
 	if err != nil {
 		return nil, err
+	}
+	if s.events != nil {
+		for _, st := range low {
+			s.events.Publish(ctx, events.StockLow, st)
+		}
 	}
 	// Return in the caller's order.
 	order := map[uuid.UUID]int{}
@@ -86,32 +108,37 @@ func (s *Store) Record(ctx context.Context, userID uuid.UUID, in BatchInput) ([]
 	return out, nil
 }
 
-func recordOne(ctx context.Context, tx pgx.Tx, loc, userID uuid.UUID, typ, note string, it ItemInput) (Movement, error) {
+// recordOne applies one movement and returns it with the product's reorder level.
+func recordOne(ctx context.Context, tx pgx.Tx, loc, userID uuid.UUID, typ, note string, it ItemInput) (Movement, float64, error) {
 	m := Movement{ProductID: it.ProductID, LocationID: loc, Type: typ, Note: note, UserID: &userID}
-	var trackStock bool
+	var (
+		trackStock bool
+		reorder    float64
+	)
 	err := tx.QueryRow(ctx,
-		`SELECT name, track_stock FROM products WHERE id = $1 AND deleted_at IS NULL FOR SHARE`, it.ProductID,
-	).Scan(&m.ProductName, &trackStock)
+		`SELECT name, track_stock, reorder_level::float8 FROM products WHERE id = $1 AND deleted_at IS NULL FOR SHARE`,
+		it.ProductID,
+	).Scan(&m.ProductName, &trackStock, &reorder)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return m, httpx.BadRequest("product " + it.ProductID.String() + " not found")
+		return m, 0, httpx.BadRequest("product " + it.ProductID.String() + " not found")
 	}
 	if err != nil {
-		return m, err
+		return m, 0, err
 	}
 	if !trackStock {
-		return m, httpx.BadRequest(m.ProductName + " does not track stock")
+		return m, 0, httpx.BadRequest(m.ProductName + " does not track stock")
 	}
 
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO stock_levels (product_id, location_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
 		it.ProductID, loc); err != nil {
-		return m, err
+		return m, 0, err
 	}
 	var current float64
 	if err := tx.QueryRow(ctx,
 		`SELECT qty::float8 FROM stock_levels WHERE product_id = $1 AND location_id = $2 FOR UPDATE`,
 		it.ProductID, loc).Scan(&current); err != nil {
-		return m, err
+		return m, 0, err
 	}
 
 	switch {
@@ -124,7 +151,7 @@ func recordOne(ctx context.Context, tx pgx.Tx, loc, userID uuid.UUID, typ, note 
 	}
 	m.QtyAfter = roundQty(current + m.Delta)
 	if m.QtyAfter < 0 {
-		return m, httpx.BadRequest("this would leave " + m.ProductName + " with negative stock")
+		return m, 0, httpx.BadRequest("this would leave " + m.ProductName + " with negative stock")
 	}
 
 	// A count that matches the shelf still gets a zero-delta row, as an audit trail.
@@ -132,12 +159,12 @@ func recordOne(ctx context.Context, tx pgx.Tx, loc, userID uuid.UUID, typ, note 
 		`INSERT INTO stock_movements (product_id, location_id, delta, type, note, user_id)
 		 VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, created_at`,
 		it.ProductID, loc, m.Delta, typ, note, userID).Scan(&m.ID, &m.CreatedAt); err != nil {
-		return m, err
+		return m, 0, err
 	}
 	_, err = tx.Exec(ctx,
 		`UPDATE stock_levels SET qty = qty + $3, updated_at = now() WHERE product_id = $1 AND location_id = $2`,
 		it.ProductID, loc, m.Delta)
-	return m, err
+	return m, reorder, err
 }
 
 type LevelParams struct {

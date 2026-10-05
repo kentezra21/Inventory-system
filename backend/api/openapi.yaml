@@ -307,6 +307,7 @@ paths:
         - { name: from, in: query, schema: { type: string, format: date-time }, description: "Default: 24 hours ago" }
         - { name: to, in: query, schema: { type: string, format: date-time }, description: "Default: now" }
         - { name: cashier_id, in: query, schema: { type: string, format: uuid }, description: "Managers only" }
+        - { $ref: "#/components/parameters/LocationId" }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
       responses:
         "200":
@@ -322,6 +323,8 @@ paths:
       parameters:
         - { name: from, in: query, schema: { type: string, format: date-time } }
         - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: cashier_id, in: query, schema: { type: string, format: uuid }, description: "Managers only" }
+        - { $ref: "#/components/parameters/LocationId" }
       responses:
         "200": { description: Totals, content: { application/json: { schema: { $ref: "#/components/schemas/SalesSummary" } } } }
 
@@ -451,7 +454,9 @@ paths:
       tags: [reports]
       parameters:
         - { name: days, in: query, schema: { type: integer, minimum: 1, maximum: 366, default: 14 } }
-        - { name: utc_offset, in: query, schema: { type: integer, default: 0 }, description: "Minutes east of UTC, so days follow the shop's clock" }
+        - { $ref: "#/components/parameters/UtcOffset" }
+        - { $ref: "#/components/parameters/CashierId" }
+        - { $ref: "#/components/parameters/LocationId" }
       responses:
         "200":
           description: One row per day, oldest first, zero-filled
@@ -473,6 +478,8 @@ paths:
       parameters:
         - { name: from, in: query, schema: { type: string, format: date-time } }
         - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { $ref: "#/components/parameters/CashierId" }
+        - { $ref: "#/components/parameters/LocationId" }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 10 } }
       responses:
         "200":
@@ -491,6 +498,53 @@ paths:
                         name: { type: string }
                         qty: { type: number }
                         revenue_cents: { type: integer, description: "Before sale discounts" }
+
+  /api/v1/reports/hourly:
+    get:
+      summary: Revenue by hour of day (owner, admin, manager)
+      tags: [reports]
+      description: Sales in the range summed by hour on the shop's clock. Over several days this is the shape of a typical day.
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date-time }, description: "Default: 24 hours ago" }
+        - { name: to, in: query, schema: { type: string, format: date-time }, description: "Default: now" }
+        - { $ref: "#/components/parameters/UtcOffset" }
+        - { $ref: "#/components/parameters/CashierId" }
+        - { $ref: "#/components/parameters/LocationId" }
+      responses:
+        "200":
+          description: 24 rows, hour 0 to 23, zero-filled
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties: { hour: { type: integer, minimum: 0, maximum: 23 }, total_cents: { type: integer }, sale_count: { type: integer } }
+
+  /api/v1/reports/by-cashier:
+    get:
+      summary: Revenue per cashier (owner, admin, manager)
+      tags: [reports]
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { $ref: "#/components/parameters/LocationId" }
+      responses:
+        "200": { description: Biggest first; cashiers with no sales in the range are left out, content: { application/json: { schema: { $ref: "#/components/schemas/Breakdown" } } } }
+
+  /api/v1/reports/by-location:
+    get:
+      summary: Revenue per location (owner, admin, manager)
+      tags: [reports]
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { $ref: "#/components/parameters/CashierId" }
+      responses:
+        "200": { description: Biggest first; locations with no sales in the range are left out, content: { application/json: { schema: { $ref: "#/components/schemas/Breakdown" } } } }
 
   /api/v1/reports/stock-value:
     get:
@@ -546,6 +600,44 @@ paths:
                         stockout_date: { type: [string, "null"], format: date }
                         suggested_order: { type: number }
 
+  /api/v1/events/token:
+    post:
+      summary: Short-lived token for opening the event stream from a browser (owner, admin, manager)
+      tags: [events]
+      description: |
+        EventSource can't send an Authorization header, so browsers pass this token as `?token=` instead. It is
+        valid for one minute and only opens `/events/stream`.
+      responses:
+        "200":
+          description: Stream token
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token: { type: string }
+                  expires_at: { type: string, format: date-time }
+
+  /api/v1/events/stream:
+    get:
+      summary: Live dashboard events over Server-Sent Events (owner, admin, manager)
+      tags: [events]
+      description: |
+        Starts with `event: ready`, then relays `sale.created`, `stock.low` and `sync.completed` as they happen,
+        with a `: ping` comment every 25 s while idle. There is no replay: re-fetch figures after reconnecting.
+        Authenticate with the usual bearer header, or with `?token=` from `POST /events/token`.
+      parameters:
+        - { name: token, in: query, required: false, schema: { type: string }, description: Stream token (browsers) }
+      responses:
+        "200":
+          description: Event stream
+          content:
+            text/event-stream:
+              schema: { type: string }
+              example: |
+                event: sale.created
+                data: {"sale_id":"…","receipt_no":1042,"cashier_name":"Till Two","total_cents":23200,"item_count":3,"offline":false,"created_at":"…"}
+
 components:
   securitySchemes:
     bearerAuth:
@@ -567,7 +659,39 @@ components:
                   code: { type: string, examples: [bad_request, unauthorized, forbidden, not_found, conflict, internal] }
                   message: { type: string }
 
+  parameters:
+    UtcOffset:
+      name: utc_offset
+      in: query
+      schema: { type: integer, default: 0, minimum: -840, maximum: 840 }
+      description: Minutes east of UTC, so days and hours follow the shop's clock
+    CashierId:
+      name: cashier_id
+      in: query
+      schema: { type: string, format: uuid }
+      description: Only this cashier's sales
+    LocationId:
+      name: location_id
+      in: query
+      schema: { type: string, format: uuid }
+      description: Only sales rung up at this location
+
   schemas:
+    Breakdown:
+      type: object
+      properties:
+        by: { type: string, enum: [cashier, location] }
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string, format: uuid }
+              name: { type: string }
+              total_cents: { type: integer }
+              sale_count: { type: integer }
+              item_count: { type: number }
+
     Role:
       type: string
       enum: [owner, admin, manager, stock_clerk, cashier]

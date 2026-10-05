@@ -8,7 +8,7 @@
 - [Database](backend/database.md)
 - [Authentication & roles](backend/auth.md)
 - [Offline sync](backend/sync.md)
-- [Reports & live events](backend/reports-and-events.md) *(planned)*
+- [Reports & live events](backend/reports-and-events.md)
 
 ## Frontend
 - [Setup & running](frontend/setup.md)

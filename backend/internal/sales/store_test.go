@@ -3,6 +3,7 @@ package sales
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/kentezra21/inventory-system/backend/internal/db"
+	"github.com/kentezra21/inventory-system/backend/internal/events"
 )
 
 // Integration test: runs only when TEST_DATABASE_URL points at a disposable
@@ -121,6 +123,79 @@ func TestCreateSaleDeductsStockAndIsIdempotent(t *testing.T) {
 	}
 }
 
+func TestHourlyAndBreakdownFollowTheFilters(t *testing.T) {
+	s, pool := newTestStore(t)
+	ctx := context.Background()
+	user := cashier(t, pool)
+	p := seed(t, pool, 1000, 500, 0, 10)
+	start := time.Now().Add(-time.Second)
+	for _, qty := range []float64{1, 3} {
+		if _, err := s.Create(ctx, user, input(t, []ItemInput{{ProductID: p, Qty: qty}}, 0,
+			PaymentLine{Method: "cash", AmountCents: int64(qty) * 1000})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Scoped to this test's cashier: the test database keeps other tests' sales.
+	rg := Range{From: start, To: time.Now().Add(time.Minute), CashierID: &user}
+
+	hours, err := s.Hourly(ctx, rg, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var total int64
+	var busy int
+	for i, h := range hours {
+		if h.Hour != i {
+			t.Fatalf("hour %d at index %d", h.Hour, i)
+		}
+		total += h.TotalCents
+		if h.SaleCount > 0 {
+			busy++
+		}
+	}
+	if len(hours) != 24 || total != 4000 || busy == 0 || busy > 2 {
+		t.Fatalf("hourly: %d rows, %d total, %d busy hours", len(hours), total, busy)
+	}
+
+	byCashier, err := s.Breakdown(ctx, rg, ByCashier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(byCashier) != 1 || byCashier[0].ID != user || byCashier[0].Name != "Till Tester" ||
+		byCashier[0].TotalCents != 4000 || byCashier[0].SaleCount != 2 || byCashier[0].ItemCount != 4 {
+		t.Fatalf("by cashier: %+v", byCashier)
+	}
+	byLocation, err := s.Breakdown(ctx, rg, ByLocation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(byLocation) != 1 || byLocation[0].TotalCents != 4000 || byLocation[0].Name == "" {
+		t.Fatalf("by location: %+v", byLocation)
+	}
+
+	// The location filter narrows every report the same way.
+	loc := byLocation[0].ID
+	rg.LocationID = &loc
+	if sum, err := s.Summary(ctx, rg, false); err != nil || sum.SaleCount != 2 {
+		t.Fatalf("summary at the sale's location: %+v %v", sum, err)
+	}
+	elsewhere := uuid.New()
+	rg.LocationID = &elsewhere
+	if sum, err := s.Summary(ctx, rg, false); err != nil || sum.SaleCount != 0 {
+		t.Fatalf("summary elsewhere: %+v %v", sum, err)
+	}
+	if top, err := s.TopProducts(ctx, rg, 5); err != nil || len(top) != 0 {
+		t.Fatalf("top products elsewhere: %+v %v", top, err)
+	}
+	if groups, err := s.Breakdown(ctx, rg, ByCashier); err != nil || len(groups) != 0 {
+		t.Fatalf("breakdown elsewhere: %+v %v", groups, err)
+	}
+	days, err := s.Daily(ctx, 1, 0, time.Now(), rg)
+	if err != nil || len(days) != 1 || days[0].SaleCount != 0 {
+		t.Fatalf("daily elsewhere: %+v %v", days, err)
+	}
+}
+
 func TestOversellingIsFlaggedForReview(t *testing.T) {
 	s, pool := newTestStore(t)
 	user := cashier(t, pool)
@@ -188,5 +263,43 @@ func TestOfflineSaleKeepsItsPricesAndIsAlwaysAccepted(t *testing.T) {
 	}
 	if !sale.NeedsReview || sale.Payments[0].AmountCents != 2000 || sale.StockAfter[0].Qty != 3 {
 		t.Fatalf("a short payment should be recorded as paid and flagged: %+v", sale)
+	}
+}
+
+type recorder struct{ events []string }
+
+func (r *recorder) Publish(_ context.Context, typ string, data any) {
+	if st, ok := data.(events.Stock); ok {
+		typ += ":" + st.Status
+	}
+	r.events = append(r.events, typ)
+}
+
+func TestCreateSalePublishesEvents(t *testing.T) {
+	s, pool := newTestStore(t)
+	rec := &recorder{}
+	s.WithEvents(rec)
+	ctx := context.Background()
+	user := cashier(t, pool)
+	plenty := seed(t, pool, 1000, 500, 0, 50)
+	lowing := seed(t, pool, 1000, 500, 0, 3) // reorder level is 2
+	running := seed(t, pool, 1000, 500, 0, 1)
+
+	in := input(t, []ItemInput{{ProductID: plenty, Qty: 1}, {ProductID: lowing, Qty: 1}, {ProductID: running, Qty: 1}}, 0,
+		PaymentLine{Method: "card", AmountCents: 3000})
+	if _, err := s.Create(ctx, user, in); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(rec.events, ",")
+	if !strings.HasPrefix(got, events.SaleCreated+",") ||
+		!strings.Contains(got, events.StockLow+":low") || !strings.Contains(got, events.StockLow+":out") ||
+		len(rec.events) != 3 {
+		t.Fatalf("events: %v", rec.events)
+	}
+
+	// A retry records nothing new, so it announces nothing.
+	rec.events = nil
+	if _, err := s.Create(ctx, user, in); err != nil || len(rec.events) != 0 {
+		t.Fatalf("retry published %v (%v)", rec.events, err)
 	}
 }

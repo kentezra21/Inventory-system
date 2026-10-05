@@ -89,4 +89,33 @@ void main() {
     await signIn('cashier@shop.com');
     await expectLater(reports.stockValue(), throwsA(isA<ApiException>().having((e) => e.statusCode, 'status', 403)));
   });
+
+  test('sales split by hour, cashier and location, and filter by location', () async {
+    await signIn('owner@shop.com');
+    final week = DayRange(DateTime.now().subtract(const Duration(days: 7)), DateTime.now());
+    final all = await sales.summary(week);
+
+    final hours = await reports.hourly(week);
+    expect(hours.map((h) => h.hour), List.generate(24, (i) => i));
+    expect(hours.fold<int>(0, (a, h) => a + h.totalCents), all.totalCents);
+    expect(hours.take(8).every((h) => h.saleCount == 0), isTrue, reason: 'the demo shop opens at 8');
+
+    final byLocation = await reports.byLocation(week);
+    expect(byLocation.map((g) => g.name), containsAll(['Main Store', 'Market Kiosk']));
+    expect(byLocation.fold<int>(0, (a, g) => a + g.totalCents), all.totalCents);
+    expect(byLocation.first.totalCents, greaterThanOrEqualTo(byLocation.last.totalCents));
+
+    final byCashier = await reports.byCashier(week);
+    expect(byCashier.map((g) => g.name), containsAll(['Grace (Cashier)', 'Amina (Manager)']));
+    expect(byCashier.fold<int>(0, (a, g) => a + g.saleCount), all.saleCount);
+
+    final kiosk = byLocation.singleWhere((g) => g.name == 'Market Kiosk');
+    final atKiosk = await sales.summary(week, locationId: kiosk.id);
+    expect(atKiosk.totalCents, kiosk.totalCents);
+    expect(atKiosk.saleCount, lessThan(all.saleCount));
+    expect((await reports.byCashier(week, locationId: kiosk.id)).map((g) => g.name), ['Grace (Cashier)']);
+    final kioskDays = await reports.daily(days: 14, locationId: kiosk.id);
+    expect(kioskDays.fold<int>(0, (a, d) => a + d.saleCount), lessThan(all.saleCount * 2));
+    expect(kioskDays.any((d) => d.saleCount > 0), isTrue);
+  });
 }
