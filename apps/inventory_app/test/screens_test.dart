@@ -467,6 +467,55 @@ void main() {
     expect(moves!.single.expiryDate, isNotNull);
   });
 
+  for (final (name, size) in [('desktop', const Size(1440, 900)), ('phone', const Size(390, 844))]) {
+    testWidgets('a manager sets the receipt details on $name', (tester) async {
+      final c = await pumpApp(tester, size);
+      await signIn(tester, c, 'manager@shop.com');
+      await visit(tester, c, '/dashboard');
+      await tester.tap(find.byTooltip(name == 'phone' ? 'Account' : 'Shop settings'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Receipt details'));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(TextField, 'Shop name'), findsOneWidget);
+      expect(find.text('Mama Njeri Supermarket'), findsWidgets, reason: 'loaded from the server');
+
+      await tester.enterText(find.widgetWithText(TextField, 'Shop name'), 'Duka Bora');
+      await tester.enterText(find.widgetWithText(TextField, 'KRA PIN'), 'P000111222Z');
+      await tester.pumpAndSettle();
+      if (name == 'phone')
+        await tester.scrollUntilVisible(
+          find.text('PIN: P000111222Z'),
+          200,
+          scrollable: find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable)).first,
+        );
+      expect(find.text('PIN: P000111222Z'), findsOneWidget, reason: 'the preview follows the form');
+
+      await tester.scrollUntilVisible(
+        find.text('Save'),
+        name == 'phone' ? -200 : 200,
+        scrollable: find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable)).first,
+      );
+      await tester.tap(find.text('Save'));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Receipt details saved'), findsOneWidget);
+      final saved = await tester.runAsync(() => c.read(settingsApiProvider).receipt());
+      expect(saved!.shopName, 'Duka Bora');
+      expect(saved.taxPin, 'P000111222Z');
+    });
+  }
+
+  testWidgets('cashier-level staff do not see receipt details', (tester) async {
+    final c = await pumpApp(tester, const Size(390, 844));
+    await signIn(tester, c, 'clerk@shop.com');
+    await visit(tester, c, '/products');
+    await tester.tap(find.byTooltip('Account'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sign out'), findsOneWidget);
+    expect(find.text('Receipt details'), findsNothing);
+  });
+
   testWidgets('clerks are not sent stock alerts', (tester) async {
     final c = await pumpApp(tester, const Size(1440, 900));
     await signIn(tester, c, 'clerk@shop.com');

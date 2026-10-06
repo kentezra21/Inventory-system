@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:core/core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../data/sync.dart';
+import '../../printing/print_job.dart';
+import '../../printing/receipt_printer.dart';
 import '../sync/sync_indicator.dart';
 import '../today/today_page.dart';
 import 'cart.dart';
@@ -116,7 +120,27 @@ class _SalePageState extends ConsumerState<SalePage> {
     // Today's totals changed (the product grid follows the local catalog).
     ref.invalidate(daySummaryProvider);
     ref.invalidate(daySalesProvider);
-    await showReceiptDialog(context, sale, productNames: names, closeLabel: 'New sale');
+
+    // The receipt prints while the cashier sees it; a printer problem never
+    // holds up the sale.
+    final printer = ref.read(receiptPrinterProvider);
+    final job = ReceiptPrintJob(printer, ref.read(salesApiProvider), sale);
+    final settings = await printer.settings();
+    Future<String?>? printing;
+    if (settings.isSet && settings.autoPrint) {
+      printing = job.print(drawer: true);
+    } else if (sale.payments.any((p) => p.method == PaymentMethod.cash)) {
+      unawaited(printer.openDrawer().catchError((_) {}));
+    }
+    if (!mounted) return;
+    await showReceiptDialog(
+      context,
+      sale,
+      productNames: names,
+      closeLabel: 'New sale',
+      onPrint: settings.isSet ? () => job.print(drawer: true) : null,
+      printing: printing,
+    );
   }
 
   /// Signs out, after a warning if this cashier's sales are still waiting
@@ -521,6 +545,12 @@ class _UserMenu extends StatelessWidget {
       tooltip: 'Account',
       position: PopupMenuPosition.under,
       itemBuilder: (_) => [
+        PopupMenuItem(
+          onTap: () => context.push('/printer'),
+          child: const Row(
+            children: [Icon(Icons.print_outlined, size: 18), SizedBox(width: 12), Text('Receipt printer')],
+          ),
+        ),
         PopupMenuItem(
           onTap: onLogout,
           child: const Row(children: [Icon(Icons.logout, size: 18), SizedBox(width: 12), Text('Sign out')]),

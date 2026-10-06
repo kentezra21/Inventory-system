@@ -24,6 +24,7 @@ import (
 	"github.com/kentezra21/inventory-system/backend/internal/offline"
 	"github.com/kentezra21/inventory-system/backend/internal/products"
 	"github.com/kentezra21/inventory-system/backend/internal/sales"
+	"github.com/kentezra21/inventory-system/backend/internal/settings"
 	"github.com/kentezra21/inventory-system/backend/internal/telemetry"
 )
 
@@ -49,6 +50,7 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, lic *entitl
 		WithArchiveCheck(func() bool { return lic.Has(license.FeatureReceiptArchive) })
 	insightsH := insights.NewHandler(insights.NewStore(pool))
 	pro := func(f license.Feature) func(http.Handler) http.Handler { return entitlement.RequireFeature(lic, f) }
+	settingsH := settings.NewHandler(settings.NewStore(pool))
 	syncH := offline.NewHandler(productStore, salesStore, bus)
 	eventsH := events.NewHandler(hub)
 	telemetryStore := telemetry.NewStore(pool)
@@ -63,7 +65,7 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, lic *entitl
 	r.Use(middleware.RequestID, middleware.RealIP, requestLogger, middleware.Recoverer)
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins: cfg.CORSOrigins,
-		AllowedMethods: []string{"GET", "POST", "PATCH", "DELETE", "OPTIONS"},
+		AllowedMethods: []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
 		AllowedHeaders: []string{"Authorization", "Content-Type", entitlement.DeviceHeader},
 		MaxAge:         300,
 	}))
@@ -112,6 +114,8 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, lic *entitl
 			r.Method(http.MethodGet, "/inventory/levels", h(inventoryH.Levels))
 			r.Method(http.MethodGet, "/inventory/movements", h(inventoryH.Movements))
 			r.Method(http.MethodGet, "/inventory/capture-mode", h(inventoryH.GetCaptureMode))
+			// Every till prints the shop's receipt header and footer.
+			r.Method(http.MethodGet, "/settings/receipt", h(settingsH.GetReceipt))
 
 			r.Group(func(r chi.Router) {
 				r.Use(auth.RequireRole(auth.RoleOwner, auth.RoleAdmin, auth.RoleManager, auth.RoleStockClerk))
@@ -149,6 +153,7 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, lic *entitl
 				r.Method(http.MethodDelete, "/devices/{id}", h(licenseH.Release))
 				// Only managers turn stock capture on and off.
 				r.Method(http.MethodPut, "/inventory/capture-mode", h(inventoryH.SetCaptureMode))
+				r.Method(http.MethodPut, "/settings/receipt", h(settingsH.PutReceipt))
 			})
 
 			// The manager dashboard: locked when the subscription lapses.

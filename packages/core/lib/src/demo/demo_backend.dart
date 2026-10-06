@@ -70,6 +70,15 @@ class DemoBackend implements HttpClientAdapter {
   DateTime? _captureUntil;
   String _captureBy = '';
 
+  /// The receipt header and footer set in Settings.
+  var _receipt = <String, dynamic>{
+    'shop_name': 'Mama Njeri Supermarket',
+    'address': 'Moi Avenue, Nairobi',
+    'phone': '0712 345 678',
+    'tax_pin': 'P051234567X',
+    'footer': 'Goods once sold are not returnable',
+  };
+
   /// Receipt copies opened: sale id → entries.
   final _copies = <String, List<Map<String, dynamic>>>{};
 
@@ -183,6 +192,15 @@ class DemoBackend implements HttpClientAdapter {
       return _json(200, {'items': _locations});
     }
     if (path == '/inventory/levels' && method == 'GET') return _levels(options.uri.queryParameters);
+    if (path == '/settings/receipt') {
+      if (method == 'PUT') {
+        if (role != 'owner' && role != 'admin' && role != 'manager') return _forbidden();
+        _receipt = {
+          for (final k in ['shop_name', 'address', 'phone', 'tax_pin', 'footer']) k: (body[k] ?? '').toString().trim(),
+        };
+      }
+      return _json(200, _receipt);
+    }
     if (path == '/inventory/capture-mode') {
       if (method == 'PUT') {
         if (role != 'owner' && role != 'admin' && role != 'manager') return _forbidden();

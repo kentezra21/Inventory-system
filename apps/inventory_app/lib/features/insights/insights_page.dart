@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:core/core.dart';
@@ -1007,7 +1008,29 @@ class _ReceiptsTabState extends ConsumerState<_ReceiptsTab> {
       final sale = await api.get(header.id);
       await api.recordCopy(header.id, reason: 'Viewed in the receipt archive');
       if (!mounted) return;
-      await showReceiptDialog(context, sale, copy: true);
+      final settings = ref.read(settingsApiProvider);
+      await showReceiptDialog(
+        context,
+        sale,
+        copy: true,
+        onPrint: () async {
+          // Office printers: an 80 mm strip through the print dialog.
+          try {
+            final header = await settings.receipt();
+            final lines = layoutReceipt(sale, header, columns: columnsFor(80), copy: true);
+            final title = 'Receipt ${sale.receiptNo} (copy)';
+            if (!await printReceiptWithDialog(lines, paperMm: 80, title: title)) return 'Printing was cancelled.';
+            unawaited(
+              api.recordCopy(sale.id, reason: 'Printed from the receipt archive').then((_) {}, onError: (_) {}),
+            );
+            return null;
+          } on ApiException catch (e) {
+            return e.message;
+          } catch (e) {
+            return 'Couldn’t print: $e';
+          }
+        },
+      );
     } on ApiException catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
     }

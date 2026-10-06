@@ -70,5 +70,4 @@ date to stock movements, the capture-mode setting, the customer on sales and the
 
 ## Not yet
 
-- **Receipt printers.** Receipts are kept and can be viewed and copied, but printing to a receipt printer isn't built.
 - **Expiry per location.** Expiry and time to sell treat all locations as one.

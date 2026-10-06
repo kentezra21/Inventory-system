@@ -170,6 +170,22 @@ paths:
       responses:
         "200": { description: Capture mode, content: { application/json: { schema: { $ref: "#/components/schemas/CaptureMode" } } } }
 
+  /api/v1/settings/receipt:
+    get:
+      summary: The shop's receipt header and footer (any signed-in user; every till prints it)
+      tags: [settings]
+      responses:
+        "200": { description: Receipt settings, content: { application/json: { schema: { $ref: "#/components/schemas/ReceiptSettings" } } } }
+    put:
+      summary: Set the receipt header and footer (owner, admin, manager)
+      tags: [settings]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/ReceiptSettings" } } }
+      responses:
+        "200": { description: Saved, trimmed, content: { application/json: { schema: { $ref: "#/components/schemas/ReceiptSettings" } } } }
+        "400": { description: A field is too long, or a one-line field has a line break }
+
   /api/v1/inventory/expiring:
     get:
       summary: Dated stock on the shelf expiring within `days` (Pro, owner, admin, manager)
@@ -890,6 +906,14 @@ components:
       description: Only sales rung up at this location
 
   schemas:
+    ReceiptSettings:
+      type: object
+      properties:
+        shop_name: { type: string, maxLength: 60 }
+        address: { type: string, maxLength: 200, description: May span lines }
+        phone: { type: string, maxLength: 40 }
+        tax_pin: { type: string, maxLength: 20, description: KRA PIN }
+        footer: { type: string, maxLength: 300, description: May span lines; empty prints a thank-you }
     CaptureMode:
       type: object
       properties:

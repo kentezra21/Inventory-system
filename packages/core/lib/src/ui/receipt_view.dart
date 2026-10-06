@@ -6,14 +6,24 @@ import '../money.dart';
 import '../quantity.dart';
 import 'widgets.dart';
 
-/// Shows a recorded sale as a receipt. [products] (optional) lets it name
+/// Prints a receipt. Completes with null once it printed, or with a message
+/// saying what went wrong.
+typedef ReceiptPrintAction = Future<String?> Function();
+
+/// Shows a recorded sale as a receipt. [productNames] (optional) lets it name
 /// items that are now running low after the sale.
+///
+/// With [onPrint] the dialog has a Print button. [printing] is a print
+/// already under way (the till printing automatically); the dialog shows how
+/// it went and offers to try again.
 Future<void> showReceiptDialog(
   BuildContext context,
   Sale sale, {
   Map<String, String> productNames = const {},
   String closeLabel = 'Close',
   bool copy = false,
+  ReceiptPrintAction? onPrint,
+  Future<String?>? printing,
 }) => showDialog<void>(
   context: context,
   builder: (context) => Dialog(
@@ -27,13 +37,115 @@ Future<void> showReceiptDialog(
           children: [
             ReceiptView(sale: sale, productNames: productNames, copy: copy),
             const SizedBox(height: 20),
-            FilledButton(onPressed: () => Navigator.of(context).pop(), child: Text(closeLabel)),
+            if (onPrint == null && printing == null)
+              FilledButton(onPressed: () => Navigator.of(context).pop(), child: Text(closeLabel))
+            else
+              ReceiptPrintBar(onPrint: onPrint, printing: printing, closeLabel: closeLabel),
           ],
         ),
       ),
     ),
   ),
 );
+
+/// Print and close buttons under a receipt, with how the last print went.
+class ReceiptPrintBar extends StatefulWidget {
+  const ReceiptPrintBar({super.key, this.onPrint, this.printing, this.closeLabel = 'Close'});
+
+  final ReceiptPrintAction? onPrint;
+  final Future<String?>? printing;
+  final String closeLabel;
+
+  @override
+  State<ReceiptPrintBar> createState() => _ReceiptPrintBarState();
+}
+
+class _ReceiptPrintBarState extends State<ReceiptPrintBar> {
+  var _busy = false;
+  var _printed = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.printing != null) _track(widget.printing!);
+  }
+
+  Future<void> _track(Future<String?> job) async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    String? error;
+    try {
+      error = await job;
+    } catch (e) {
+      error = '$e';
+    }
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _error = error;
+      _printed = _printed || error == null;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final (IconData? icon, String? text, Color? color) = switch (this) {
+      _ when _busy => (null, 'Printing…', scheme.onSurfaceVariant),
+      _ when _error != null => (Icons.error_outline, _error, scheme.error),
+      _ when _printed => (Icons.check_circle_outline, 'Printed', scheme.primary),
+      _ => (null, null, null),
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        AnimatedSize(
+          duration: const Duration(milliseconds: 200),
+          alignment: Alignment.topCenter,
+          child: text == null
+              ? const SizedBox(width: double.infinity)
+              : Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (_busy)
+                        const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                      else
+                        Icon(icon, size: 18, color: color),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(text, style: theme.textTheme.bodyMedium?.copyWith(color: color)),
+                      ),
+                    ],
+                  ),
+                ),
+        ),
+        Row(
+          children: [
+            if (widget.onPrint != null) ...[
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _busy ? null : () => _track(widget.onPrint!()),
+                  icon: const Icon(Icons.print_outlined, size: 18),
+                  label: Text(_error != null ? 'Try again' : (_printed ? 'Print again' : 'Print')),
+                ),
+              ),
+              const SizedBox(width: 12),
+            ],
+            Expanded(
+              child: FilledButton(onPressed: () => Navigator.of(context).pop(), child: Text(widget.closeLabel)),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
 
 String _methodLabel(PaymentMethod m) => switch (m) {
   PaymentMethod.cash => 'Cash',

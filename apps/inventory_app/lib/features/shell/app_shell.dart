@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../ui/format.dart';
 import '../alerts/stock_alerts.dart';
+import '../settings/receipt_settings_page.dart';
 
 class _Dest {
   const _Dest(this.path, this.label, this.icon, this.selectedIcon, {this.badge = 0});
@@ -215,6 +216,18 @@ class _Avatar extends StatelessWidget {
   }
 }
 
+/// Manager settings, from the account menu (phones) or the sidebar (PC).
+List<PopupMenuEntry<void>> _settingsItems(BuildContext context) => [
+  PopupMenuItem(
+    onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const ScanningDevicesPage())),
+    child: const Row(children: [Icon(Icons.qr_code_scanner, size: 18), SizedBox(width: 12), Text('Scanning devices')]),
+  ),
+  PopupMenuItem(
+    onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const ReceiptSettingsPage())),
+    child: const Row(children: [Icon(Icons.receipt_outlined, size: 18), SizedBox(width: 12), Text('Receipt details')]),
+  ),
+];
+
 class _UserCard extends StatelessWidget {
   const _UserCard({required this.user, required this.onLogout});
 
@@ -246,6 +259,13 @@ class _UserCard extends StatelessWidget {
               ],
             ),
           ),
+          if (user.role.canViewDashboard)
+            PopupMenuButton<void>(
+              tooltip: 'Shop settings',
+              icon: const Icon(Icons.settings_outlined, size: 18),
+              style: const ButtonStyle(visualDensity: VisualDensity.compact),
+              itemBuilder: _settingsItems,
+            ),
           IconButton(
             tooltip: 'Sign out',
             visualDensity: VisualDensity.compact,
@@ -281,14 +301,7 @@ class _UserMenu extends StatelessWidget {
             ],
           ),
         ),
-        if (user.role.canViewDashboard)
-          PopupMenuItem(
-            onTap: () =>
-                Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const ScanningDevicesPage())),
-            child: const Row(
-              children: [Icon(Icons.qr_code_scanner, size: 18), SizedBox(width: 12), Text('Scanning devices')],
-            ),
-          ),
+        if (user.role.canViewDashboard) ..._settingsItems(context),
         const PopupMenuDivider(),
         PopupMenuItem(
           onTap: onLogout,

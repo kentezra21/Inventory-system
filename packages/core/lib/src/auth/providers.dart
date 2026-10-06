@@ -9,11 +9,13 @@ import '../api/insights_api.dart';
 import '../api/inventory_api.dart';
 import '../api/products_api.dart';
 import '../api/sales_api.dart';
+import '../api/settings_api.dart';
 import '../api/sync_api.dart';
 import '../config.dart';
 import '../demo/demo_backend.dart';
 import '../license/license.dart';
 import '../models/auth_session.dart';
+import '../printing/receipt_layout.dart';
 import '../telemetry/telemetry.dart';
 import 'session_store.dart';
 
@@ -69,6 +71,11 @@ final salesApiProvider = Provider<SalesApi>((ref) => SalesApi(ref.watch(apiClien
 final syncApiProvider = Provider<SyncApi>((ref) => SyncApi(ref.watch(apiClientProvider).dio));
 
 final insightsApiProvider = Provider<InsightsApi>((ref) => InsightsApi(ref.watch(apiClientProvider).dio));
+
+final settingsApiProvider = Provider<SettingsApi>((ref) => SettingsApi(ref.watch(apiClientProvider).dio));
+
+/// The shop's receipt header and footer, for printing.
+final receiptHeaderProvider = FutureProvider<ReceiptHeader>((ref) => ref.watch(settingsApiProvider).receipt());
 
 final reportsApiProvider = Provider<ReportsApi>((ref) => ReportsApi(ref.watch(apiClientProvider).dio));
 

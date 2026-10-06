@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../data/sync.dart';
+import '../../printing/print_job.dart';
+import '../../printing/receipt_printer.dart';
 
 /// Sales summary for one day (this cashier's, or everyone's for managers).
 final daySummaryProvider = FutureProvider.autoDispose.family<SalesSummary, DayRange>(
@@ -34,8 +36,13 @@ class _TodayPageState extends ConsumerState<TodayPage> {
 
   Future<void> _open(Sale header) async {
     try {
-      final sale = await ref.read(salesApiProvider).get(header.id);
-      if (mounted) await showReceiptDialog(context, sale);
+      final api = ref.read(salesApiProvider);
+      final printer = ref.read(receiptPrinterProvider);
+      final sale = await api.get(header.id);
+      final settings = await printer.settings();
+      // Printing from here is a reprint: marked COPY and logged.
+      final job = ReceiptPrintJob(printer, api, sale, printed: true);
+      if (mounted) await showReceiptDialog(context, sale, onPrint: settings.isSet ? job.print : null);
     } on ApiException catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
     }

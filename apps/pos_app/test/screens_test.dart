@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:core/core.dart';
@@ -12,6 +13,9 @@ import 'package:pos_app/data/local_db.dart';
 import 'package:pos_app/data/sync.dart';
 import 'package:pos_app/features/sale/cart.dart';
 import 'package:pos_app/main.dart';
+import 'package:pos_app/printing/printer_settings.dart';
+import 'package:pos_app/printing/receipt_printer.dart';
+import 'package:pos_app/printing/transports.dart';
 
 /// Drives the till against the in-memory demo backend at desktop and phone
 /// sizes, in light and dark mode, so layout overflows fail the test.
@@ -20,8 +24,16 @@ void main() {
   late LocalDb db;
 
   late DemoBackend backend;
+  late _FakeTransports printers;
+  late InMemoryTokenStorage printerStorage;
 
-  Future<ProviderContainer> pumpApp(WidgetTester tester, Size size, {String? plan, String billing = 'active'}) async {
+  Future<ProviderContainer> pumpApp(
+    WidgetTester tester,
+    Size size, {
+    String? plan,
+    String billing = 'active',
+    PrinterSettings? printer,
+  }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -31,11 +43,17 @@ void main() {
     final demo = network;
     // Synchronous stream closing keeps drift from leaving timers behind.
     db = LocalDb(DatabaseConnection(NativeDatabase.memory(), closeStreamsSynchronously: true));
+    printers = _FakeTransports();
+    printerStorage = InMemoryTokenStorage();
+    if (printer != null) await printerStorage.write(jsonEncode(printer.toJson()));
     final container = ProviderContainer(
       overrides: [
         localDbProvider.overrideWithValue(db),
         connectivityProvider.overrideWith((ref) => network.connected.stream),
         tokenStorageProvider.overrideWithValue(InMemoryTokenStorage()),
+        printerStorageProvider.overrideWithValue(printerStorage),
+        receiptHeaderStorageProvider.overrideWithValue(InMemoryTokenStorage()),
+        printerTransportsProvider.overrideWithValue(printers),
         apiClientProvider.overrideWith(
           (ref) => ApiClient(
             baseUrl: 'http://demo',
@@ -183,6 +201,139 @@ void main() {
     expect(milkNow!.stockQty, 35, reason: 'the uploaded sale took 1 milk off stock');
     await done(tester, c);
   });
+
+  Future<void> sellMilk(WidgetTester tester) async {
+    await scan(tester, DemoBackend.sampleBarcodes.first);
+    await tester.tap(find.textContaining('Charge'));
+    await settle(tester);
+    await tester.tap(find.text('Exact'));
+    await settle(tester);
+    await tester.tap(find.textContaining('Complete'));
+    await settle(tester);
+    await settle(tester);
+  }
+
+  /// Scrolls the page until [f] is built and on screen.
+  Future<void> reveal(WidgetTester tester, Finder f, {bool up = false}) async {
+    await tester.scrollUntilVisible(f, up ? -200 : 200, scrollable: find.byType(Scrollable).first);
+    await tester.pumpAndSettle();
+  }
+
+  const lanPrinter = PrinterSettings(kind: PrinterKind.network, address: '192.168.1.50', paperMm: 58, openDrawer: true);
+
+  testWidgets('a sale prints its receipt; printing again makes a copy', (tester) async {
+    final c = await pumpApp(tester, const Size(1440, 900), printer: lanPrinter);
+    await sellMilk(tester);
+    expect(find.text('Sale complete'), findsOneWidget);
+    expect(find.text('Printed'), findsOneWidget);
+    expect(printers.sent, hasLength(1));
+    final first = printers.sent.single;
+    expect(first.address, '192.168.1.50');
+    expect(first.text, contains('SALES RECEIPT #'));
+    expect(first.text, contains('Mama Njeri'), reason: 'the shop header from the server');
+    expect(first.text, isNot(contains('COPY')));
+    expect(_has(first.bytes, [0x1b, 0x70, 0x00]), isTrue, reason: 'cash sale opens the drawer');
+
+    await tester.tap(find.text('Print again'));
+    await settle(tester);
+    expect(printers.sent, hasLength(2));
+    expect(printers.sent.last.text, contains('COPY'));
+    expect(_has(printers.sent.last.bytes, [0x1b, 0x70, 0x00]), isFalse, reason: 'a copy never opens the drawer');
+
+    await tester.tap(find.text('New sale'));
+    await settle(tester);
+    expect(find.text('No items yet'), findsOneWidget);
+    await done(tester, c);
+  });
+
+  testWidgets('a printer problem never stops the sale', (tester) async {
+    final c = await pumpApp(tester, const Size(390, 844), printer: lanPrinter);
+    printers.fail = 'Couldn’t reach the printer at 192.168.1.50.';
+    await sellMilk(tester);
+    expect(find.text('Sale complete'), findsOneWidget);
+    expect(find.text('Couldn’t reach the printer at 192.168.1.50.'), findsOneWidget);
+    expect(c.read(outboxProvider).value, isEmpty, reason: 'the sale was recorded');
+
+    printers.fail = null;
+    await tester.tap(find.text('Try again'));
+    await settle(tester);
+    expect(find.text('Printed'), findsOneWidget);
+    expect(printers.sent.single.text, isNot(contains('COPY')), reason: 'the first receipt to print is the original');
+    await done(tester, c);
+  });
+
+  testWidgets('without a printer the receipt has no print button', (tester) async {
+    final c = await pumpApp(tester, const Size(1440, 900));
+    await sellMilk(tester);
+    expect(find.text('Sale complete'), findsOneWidget);
+    expect(find.text('Print'), findsNothing);
+    expect(printers.sent, isEmpty);
+    await done(tester, c);
+  });
+
+  for (final (name, size) in [('desktop', const Size(1440, 900)), ('phone', const Size(390, 844))]) {
+    testWidgets('setting up a printer on $name', (tester) async {
+      final c = await pumpApp(tester, size);
+      await tester.tap(find.byTooltip('Account'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Receipt printer'));
+      await settle(tester);
+      expect(find.text('No printer'), findsOneWidget);
+
+      // A paired Bluetooth printer.
+      await tester.tap(find.text('Bluetooth printer'));
+      await settle(tester);
+      await reveal(tester, find.text('XP-58 Printer'));
+      await tester.tap(find.text('XP-58 Printer'));
+      await settle(tester);
+      await reveal(tester, find.text('58 mm'));
+      await tester.tap(find.text('58 mm'));
+      await settle(tester);
+      await reveal(tester, find.text('Print test page'));
+      await tester.tap(find.text('Print test page'));
+      await settle(tester);
+      expect(printers.sent.single.kind, 'bluetooth');
+      expect(printers.sent.single.address, '66:22:B3:01:02:03');
+      expect(printers.sent.single.text, contains('Printer test'));
+      expect(find.textContaining('Test page sent'), findsOneWidget);
+
+      // Switch to a network printer and save.
+      await reveal(tester, find.text('Network printer'), up: true);
+      await tester.tap(find.text('Network printer'));
+      await settle(tester);
+      await tester.enterText(find.widgetWithText(TextField, 'IP address'), '192.168.1.77');
+      await settle(tester);
+      await reveal(tester, find.text('Save'));
+      await tester.tap(find.text('Save'));
+      await settle(tester);
+      expect(find.text('Printer saved: 192.168.1.77'), findsOneWidget);
+      final saved = PrinterSettings.fromJson(jsonDecode((await printerStorage.read())!) as Map<String, dynamic>);
+      expect(saved.kind, PrinterKind.network);
+      expect(saved.address, '192.168.1.77');
+      expect(saved.paperMm, 58);
+      expect(c.read(printerSettingsProvider).value, saved);
+      await done(tester, c);
+    });
+  }
+
+  testWidgets('reprinting from the end of day prints a copy', (tester) async {
+    final c = await pumpApp(tester, const Size(1440, 900), printer: lanPrinter.copyWith(autoPrint: false));
+    await sellMilk(tester);
+    // Printing after each sale is off, but the cash drawer still opens.
+    expect(printers.sent.single.bytes, drawerKick());
+    printers.sent.clear();
+    await tester.tap(find.text('New sale'));
+    await settle(tester);
+    await tester.tap(find.byIcon(Icons.receipt_long_outlined));
+    await settle(tester);
+    await tester.tap(find.textContaining('#').first);
+    await settle(tester);
+    await tester.tap(find.text('Print'));
+    await settle(tester);
+    expect(printers.sent.single.text, contains('COPY'));
+    expect(_has(printers.sent.single.bytes, [0x1b, 0x70, 0x00]), isFalse, reason: 'a copy never opens the drawer');
+    await done(tester, c);
+  });
 }
 
 /// Unmounts the app and disposes the providers, which stops the sync timers;
@@ -223,4 +374,48 @@ class _Network implements HttpClientAdapter {
 
   @override
   void close({bool force = false}) {}
+}
+
+bool _has(List<int> bytes, List<int> seq) {
+  for (var i = 0; i + seq.length <= bytes.length; i++) {
+    var ok = true;
+    for (var j = 0; j < seq.length && ok; j++) {
+      ok = bytes[i + j] == seq[j];
+    }
+    if (ok) return true;
+  }
+  return false;
+}
+
+typedef _Sent = ({String kind, String address, Uint8List bytes, String text});
+
+/// Records what the till sends to printers instead of sending it.
+class _FakeTransports extends PrinterTransports {
+  final sent = <_Sent>[];
+
+  /// When set, every print fails with this message.
+  String? fail;
+
+  void _send(String kind, String address, Uint8List bytes) {
+    if (fail != null) throw PrinterException(fail!);
+    sent.add((kind: kind, address: address, bytes: bytes, text: String.fromCharCodes(bytes)));
+  }
+
+  @override
+  Future<void> sendNetwork(String address, Uint8List bytes) async => _send('network', address, bytes);
+
+  @override
+  Future<void> sendWindows(String printerName, Uint8List bytes, {String document = 'Receipt'}) async =>
+      _send('windows', printerName, bytes);
+
+  @override
+  Future<void> sendBluetooth(String address, Uint8List bytes) async => _send('bluetooth', address, bytes);
+
+  @override
+  Future<List<PrinterChoice>> bluetoothPrinters() async => const [
+    (name: 'XP-58 Printer', address: '66:22:B3:01:02:03', isDefault: false),
+  ];
+
+  @override
+  Future<List<PrinterChoice>> installedPrinters() async => const [(name: 'POS-80', address: 'POS-80', isDefault: true)];
 }

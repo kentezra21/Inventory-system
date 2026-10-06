@@ -14,6 +14,7 @@ shop hardware. Treat the "recommended" column as the target for a smooth experie
 | Screen | 1366 × 768 | 1920 × 1080 (the dashboard uses two columns from 900 px) |
 | Network | Wi-Fi or LAN to the shop server; the POS keeps selling offline | wired LAN for the till |
 | Scanner | any USB barcode scanner in keyboard mode (HID) | — |
+| Receipt printer | optional: any ESC/POS thermal printer, 58 or 80 mm, by USB or LAN | 80 mm with auto-cutter and a cash drawer port, on LAN |
 
 The apps also run in Chrome or Edge (current versions) on the same hardware.
 
@@ -22,6 +23,7 @@ The apps also run in Chrome or Edge (current versions) on the same hardware.
 | | Minimum |
 |---|---|
 | Android | 8.0 or later, 2 GB RAM, a rear camera with autofocus for scanning |
+| Receipt printer (Android) | optional: a Bluetooth or LAN ESC/POS thermal printer, or a handheld with a built-in printer |
 | iPhone / iPad | iOS 13 or later |
 
 ## Shop server (API and database)

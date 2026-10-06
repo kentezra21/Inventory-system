@@ -19,6 +19,7 @@ dependencies:
   drift: ^2.35.1
   drift_flutter: ^0.3.1
   connectivity_plus: ^7.3.1
+  ffi: ^2.2.0
 
 dev_dependencies:
   flutter_test:
