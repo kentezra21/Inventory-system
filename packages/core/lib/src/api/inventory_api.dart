@@ -19,6 +19,28 @@ class StockAdjustment {
   Map<String, dynamic> toJson() => {'product_id': productId, 'delta': ?delta, 'counted': ?counted};
 }
 
+/// "2026-10-06".
+String dateOnly(DateTime d) => '${d.year}-${'${d.month}'.padLeft(2, '0')}-${'${d.day}'.padLeft(2, '0')}';
+
+/// Stock entry and stock checks only work while a manager has this on.
+class CaptureMode {
+  const CaptureMode({required this.on, this.since, this.until, this.changedBy = ''});
+
+  factory CaptureMode.fromJson(Map<String, dynamic> j) => CaptureMode(
+    on: j['on'] as bool? ?? false,
+    since: j['since'] == null ? null : DateTime.parse(j['since'] as String).toLocal(),
+    until: j['until'] == null ? null : DateTime.parse(j['until'] as String).toLocal(),
+    changedBy: j['changed_by'] as String? ?? '',
+  );
+
+  final bool on;
+  final DateTime? since;
+
+  /// Null: until a manager turns it off.
+  final DateTime? until;
+  final String changedBy;
+}
+
 class InventoryApi {
   const InventoryApi(this._dio);
 
@@ -64,15 +86,33 @@ class InventoryApi {
   });
 
   /// Adds received quantities (all > 0), keyed by product id, in one batch.
-  Future<List<StockMovement>> receive(Map<String, double> quantities, {String note = '', String? locationId}) =>
-      _record({
-        'type': 'receive',
-        'note': note,
-        'location_id': ?locationId,
-        'items': [
-          for (final MapEntry(:key, :value) in quantities.entries) {'product_id': key, 'quantity': value},
-        ],
-      });
+  /// [expiry] gives the goods' expiry date per product (Pro).
+  Future<List<StockMovement>> receive(
+    Map<String, double> quantities, {
+    String note = '',
+    String? locationId,
+    Map<String, DateTime> expiry = const {},
+  }) => _record({
+    'type': 'receive',
+    'note': note,
+    'location_id': ?locationId,
+    'items': [
+      for (final MapEntry(:key, :value) in quantities.entries)
+        {'product_id': key, 'quantity': value, if (expiry[key] != null) 'expiry_date': dateOnly(expiry[key]!)},
+    ],
+  });
+
+  /// Whether stock can be entered right now.
+  Future<CaptureMode> captureMode() => _call(() async {
+    final res = await _dio.get<Map<String, dynamic>>('/inventory/capture-mode');
+    return CaptureMode.fromJson(res.data!);
+  });
+
+  /// Managers: turn stock capture on (for [hours], or until turned off) or off.
+  Future<CaptureMode> setCaptureMode(bool on, {int? hours}) => _call(() async {
+    final res = await _dio.put<Map<String, dynamic>>('/inventory/capture-mode', data: {'on': on, 'hours': ?hours});
+    return CaptureMode.fromJson(res.data!);
+  });
 
   /// Applies adjustments atomically; the whole batch fails if any product
   /// would go below zero.

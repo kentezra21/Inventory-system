@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../ui/stock_pill.dart';
+import '../capture/capture_mode.dart';
 import 'stock_dialog.dart';
 import 'stock_providers.dart';
 
@@ -38,6 +39,7 @@ class _StockPageState extends ConsumerState<StockPage> {
   }
 
   Future<void> _receive() async {
+    if (!await ensureCapture(context) || !mounted) return;
     await context.push<bool>('/stock/receive');
   }
 
@@ -50,6 +52,10 @@ class _StockPageState extends ConsumerState<StockPage> {
 
     return PageBody(
       children: [
+        if (canManage) ...[
+          ClipRRect(borderRadius: BorderRadius.circular(10), child: const CaptureBanner()),
+          const SizedBox(height: 16),
+        ],
         PageHeader(
           title: 'Stock',
           subtitle: location == null ? 'What’s on hand' : 'What’s on hand at $location',

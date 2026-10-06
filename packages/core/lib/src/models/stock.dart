@@ -92,6 +92,7 @@ class StockMovement {
     required this.createdAt,
     this.userId,
     this.userName,
+    this.expiryDate,
   });
 
   factory StockMovement.fromJson(Map<String, dynamic> json) => _$StockMovementFromJson(json);
@@ -108,5 +109,8 @@ class StockMovement {
   final String note;
   final String? userId;
   final String? userName;
+
+  /// When received goods expire (YYYY-MM-DD), if recorded.
+  final String? expiryDate;
   final DateTime createdAt;
 }

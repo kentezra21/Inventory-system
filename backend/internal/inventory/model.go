@@ -58,6 +58,7 @@ type Movement struct {
 	Delta       float64    `json:"delta"`
 	QtyAfter    float64    `json:"qty_after"`
 	Note        string     `json:"note"`
+	ExpiryDate  *string    `json:"expiry_date,omitempty"` // receive only, YYYY-MM-DD
 	UserID      *uuid.UUID `json:"user_id"`
 	UserName    *string    `json:"user_name"`
 	CreatedAt   time.Time  `json:"created_at"`
@@ -80,6 +81,18 @@ type ItemInput struct {
 	Quantity  *float64  `json:"quantity"`
 	Delta     *float64  `json:"delta"`
 	Counted   *float64  `json:"counted"`
+	// ExpiryDate is when the goods received expire (YYYY-MM-DD; Pro).
+	ExpiryDate *string `json:"expiry_date"`
+}
+
+// HasExpiry reports whether any item carries an expiry date.
+func (in BatchInput) HasExpiry() bool {
+	for _, it := range in.Items {
+		if it.ExpiryDate != nil {
+			return true
+		}
+	}
+	return false
 }
 
 func (in *BatchInput) Normalize() error {
@@ -119,9 +132,19 @@ func (in *BatchInput) Normalize() error {
 			if it.Quantity == nil || *it.Quantity <= 0 {
 				return httpx.BadRequest("receive quantity must be greater than 0")
 			}
+			if it.ExpiryDate != nil {
+				if *it.ExpiryDate = strings.TrimSpace(*it.ExpiryDate); *it.ExpiryDate == "" {
+					it.ExpiryDate = nil
+				} else if _, err := time.Parse("2006-01-02", *it.ExpiryDate); err != nil {
+					return httpx.BadRequest("expiry_date must be a date (YYYY-MM-DD)")
+				}
+			}
 		case TypeAdjust:
 			if it.Quantity != nil {
 				return httpx.BadRequest("adjust items take delta or counted, not quantity")
+			}
+			if it.ExpiryDate != nil {
+				return httpx.BadRequest("only received stock has an expiry date")
 			}
 			if (it.Delta == nil) == (it.Counted == nil) {
 				return httpx.BadRequest("adjust items need exactly one of delta or counted")

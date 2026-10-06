@@ -9,7 +9,6 @@ import '../today/today_page.dart';
 import 'cart.dart';
 import 'catalog.dart';
 import 'checkout_dialog.dart';
-import 'receipt_view.dart';
 
 /// The till: scan or tap items into the cart. On wide screens the product
 /// grid and the order sit side by side; on phones the order fills the screen

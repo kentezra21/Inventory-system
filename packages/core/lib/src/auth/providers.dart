@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/api_client.dart';
 import '../api/auth_api.dart';
+import '../api/insights_api.dart';
 import '../api/inventory_api.dart';
 import '../api/products_api.dart';
 import '../api/sales_api.dart';
@@ -66,6 +67,8 @@ final inventoryApiProvider = Provider<InventoryApi>((ref) => InventoryApi(ref.wa
 final salesApiProvider = Provider<SalesApi>((ref) => SalesApi(ref.watch(apiClientProvider).dio));
 
 final syncApiProvider = Provider<SyncApi>((ref) => SyncApi(ref.watch(apiClientProvider).dio));
+
+final insightsApiProvider = Provider<InsightsApi>((ref) => InsightsApi(ref.watch(apiClientProvider).dio));
 
 final reportsApiProvider = Provider<ReportsApi>((ref) => ReportsApi(ref.watch(apiClientProvider).dio));
 

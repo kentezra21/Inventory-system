@@ -18,7 +18,9 @@ import (
 	"github.com/kentezra21/inventory-system/backend/internal/entitlement"
 	"github.com/kentezra21/inventory-system/backend/internal/events"
 	"github.com/kentezra21/inventory-system/backend/internal/httpx"
+	"github.com/kentezra21/inventory-system/backend/internal/insights"
 	"github.com/kentezra21/inventory-system/backend/internal/inventory"
+	"github.com/kentezra21/inventory-system/backend/internal/license"
 	"github.com/kentezra21/inventory-system/backend/internal/offline"
 	"github.com/kentezra21/inventory-system/backend/internal/products"
 	"github.com/kentezra21/inventory-system/backend/internal/sales"
@@ -40,8 +42,13 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, lic *entitl
 	productStore := products.NewStore(pool)
 	salesStore := sales.NewStore(pool).WithEvents(bus)
 	productH := products.NewHandler(productStore)
-	inventoryH := inventory.NewHandler(inventory.NewStore(pool).WithEvents(bus))
-	salesH := sales.NewHandler(salesStore)
+	inventoryStore := inventory.NewStore(pool).WithEvents(bus)
+	inventoryH := inventory.NewHandler(inventoryStore).
+		WithExpiryCheck(func() bool { return lic.Has(license.FeatureExpiryTracking) })
+	salesH := sales.NewHandler(salesStore).
+		WithArchiveCheck(func() bool { return lic.Has(license.FeatureReceiptArchive) })
+	insightsH := insights.NewHandler(insights.NewStore(pool))
+	pro := func(f license.Feature) func(http.Handler) http.Handler { return entitlement.RequireFeature(lic, f) }
 	syncH := offline.NewHandler(productStore, salesStore, bus)
 	eventsH := events.NewHandler(hub)
 	telemetryStore := telemetry.NewStore(pool)
@@ -104,6 +111,7 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, lic *entitl
 			r.Method(http.MethodGet, "/locations", h(inventoryH.Locations))
 			r.Method(http.MethodGet, "/inventory/levels", h(inventoryH.Levels))
 			r.Method(http.MethodGet, "/inventory/movements", h(inventoryH.Movements))
+			r.Method(http.MethodGet, "/inventory/capture-mode", h(inventoryH.GetCaptureMode))
 
 			r.Group(func(r chi.Router) {
 				r.Use(auth.RequireRole(auth.RoleOwner, auth.RoleAdmin, auth.RoleManager, auth.RoleStockClerk))
@@ -111,7 +119,10 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, lic *entitl
 				r.Method(http.MethodPatch, "/products/{id}", h(productH.Update))
 				r.Method(http.MethodPost, "/products/{id}/barcodes", h(productH.AddBarcode))
 				r.Method(http.MethodDelete, "/products/{id}/barcodes/{code}", h(productH.RemoveBarcode))
-				r.With(entitlement.RequireCaptureDevice(lic)).Method(http.MethodPost, "/inventory/movements", h(inventoryH.Record))
+				// Stock entry: only while a manager has capture mode on, and only
+				// from devices the plan allows to scan.
+				r.With(inventory.RequireCaptureMode(inventoryStore), entitlement.RequireCaptureDevice(lic)).
+					Method(http.MethodPost, "/inventory/movements", h(inventoryH.Record))
 			})
 
 			// Selling roles. Cashiers only ever see their own sales.
@@ -123,6 +134,7 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, lic *entitl
 				r.Method(http.MethodGet, "/sales", h(salesH.List))
 				r.Method(http.MethodGet, "/sales/summary", h(salesH.Summary))
 				r.Method(http.MethodGet, "/sales/{id}", h(salesH.Get))
+				r.Method(http.MethodPost, "/sales/{id}/copies", h(salesH.RecordCopy))
 
 				// Offline POS sync.
 				r.Method(http.MethodGet, "/sync/catalog", h(syncH.Catalog))
@@ -135,6 +147,8 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, lic *entitl
 				r.Method(http.MethodGet, "/devices", h(licenseH.Devices))
 				r.Method(http.MethodPost, "/devices", h(licenseH.Claim))
 				r.Method(http.MethodDelete, "/devices/{id}", h(licenseH.Release))
+				// Only managers turn stock capture on and off.
+				r.Method(http.MethodPut, "/inventory/capture-mode", h(inventoryH.SetCaptureMode))
 			})
 
 			// The manager dashboard: locked when the subscription lapses.
@@ -148,6 +162,15 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, lic *entitl
 				r.Method(http.MethodGet, "/reports/stock-value", h(salesH.StockValue))
 				r.Method(http.MethodGet, "/reports/forecast", h(salesH.Forecast))
 				r.Method(http.MethodPost, "/events/token", h(authH.StreamToken))
+
+				// Pro reports.
+				r.With(pro(license.FeatureStaffPerformance)).Method(http.MethodGet, "/reports/staff", h(insightsH.Staff))
+				r.With(pro(license.FeatureStaffPerformance)).Method(http.MethodGet, "/reports/customers", h(insightsH.Customers))
+				r.With(pro(license.FeatureProductInsights)).Method(http.MethodGet, "/reports/products", h(insightsH.Products))
+				r.With(pro(license.FeatureProductInsights)).
+					Method(http.MethodGet, "/reports/products/{id}/deliveries", h(insightsH.SellThrough))
+				r.With(pro(license.FeatureExpiryTracking)).Method(http.MethodGet, "/inventory/expiring", h(insightsH.Expiring))
+				r.With(pro(license.FeatureReceiptArchive)).Method(http.MethodGet, "/sales/{id}/copies", h(salesH.Copies))
 			})
 		})
 	})

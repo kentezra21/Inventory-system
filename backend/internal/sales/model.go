@@ -39,6 +39,8 @@ type Sale struct {
 	Status        string     `json:"status"`
 	NeedsReview   bool       `json:"needs_review"` // sold more than was on hand
 	CreatedAt     time.Time  `json:"created_at"`
+	CustomerName  string     `json:"customer_name"`
+	CustomerPhone string     `json:"customer_phone"`
 	Items         []Item     `json:"items"`
 	Payments      []Payment  `json:"payments"`
 	ItemCount     float64    `json:"item_count"`
@@ -69,10 +71,13 @@ type StockQty struct {
 }
 
 type CreateInput struct {
-	ClientSaleID  uuid.UUID     `json:"client_sale_id"`
-	LocationID    *uuid.UUID    `json:"location_id"`
-	CreatedAt     *time.Time    `json:"created_at"`
-	DiscountCents int64         `json:"discount_cents"`
+	ClientSaleID  uuid.UUID  `json:"client_sale_id"`
+	LocationID    *uuid.UUID `json:"location_id"`
+	CreatedAt     *time.Time `json:"created_at"`
+	DiscountCents int64      `json:"discount_cents"`
+	// An optional customer, for customer reports and finding receipts.
+	CustomerName  string        `json:"customer_name"`
+	CustomerPhone string        `json:"customer_phone"`
 	Items         []ItemInput   `json:"items"`
 	Payments      []PaymentLine `json:"payments"`
 
@@ -158,7 +163,30 @@ func (in *CreateInput) Normalize(now time.Time) error {
 	if in.CreatedAt == nil || in.CreatedAt.After(now.Add(5*time.Minute)) {
 		in.CreatedAt = &now
 	}
+	in.CustomerName = strings.TrimSpace(in.CustomerName)
+	if len(in.CustomerName) > 80 {
+		in.CustomerName = in.CustomerName[:80]
+	}
+	in.CustomerPhone = NormalizePhone(in.CustomerPhone)
+	if len(in.CustomerPhone) > 20 {
+		return httpx.BadRequest("customer_phone is too long")
+	}
+	if in.CustomerName != "" && in.CustomerPhone == "" && !in.Offline {
+		return httpx.BadRequest("add the customer's phone number too, so their visits can be counted")
+	}
 	return nil
+}
+
+// NormalizePhone keeps digits and a leading +, so "0712 345-678" and
+// "0712345678" are the same customer.
+func NormalizePhone(s string) string {
+	var b strings.Builder
+	for i, r := range strings.TrimSpace(s) {
+		if r >= '0' && r <= '9' || (r == '+' && i == 0) {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 // pricedLine is a sale line priced from the catalog.

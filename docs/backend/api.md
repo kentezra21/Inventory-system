@@ -18,6 +18,9 @@ The full contract is [`backend/api/openapi.yaml`](../../backend/api/openapi.yaml
 | `POST /api/v1/auth/login` | public | Email + password → tokens |
 | `POST /api/v1/auth/refresh` | public | Rotate refresh token → new tokens |
 | `GET /api/v1/me` | any | Current user |
+| `GET/PUT /api/v1/inventory/capture-mode` | any / managers | Stock capture on or off ([pro-features.md](../pro-features.md)) |
+| `GET /api/v1/reports/staff`, `/reports/customers`, `/reports/products`, `/reports/products/{id}/deliveries`, `/inventory/expiring` | owner, admin, manager (Pro) | Staff, customers, product pace and sell-through, expiring stock |
+| `POST /api/v1/sales/{id}/copies`, `GET /api/v1/sales/{id}/copies` | selling roles / managers (Pro) | Receipt copies, logged for auditing |
 | `GET /api/v1/license` | any | The shop's plan and billing, and whether this device may scan ([plans.md](../plans.md)) |
 | `GET/POST /api/v1/devices`, `DELETE /api/v1/devices/{id}` | owner, admin, manager | Devices allowed to scan and enter stock |
 | `POST /api/v1/telemetry` | any | App usage ping and error reports, forwarded to the developer console ([console.md](../console.md)) |

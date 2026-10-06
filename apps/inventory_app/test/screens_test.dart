@@ -360,6 +360,113 @@ void main() {
     expect(c.read(canScanProvider), isTrue);
   });
 
+  for (final (name, size) in [('desktop', const Size(1440, 900)), ('phone', const Size(390, 844))]) {
+    testWidgets('every insights tab renders on $name', (tester) async {
+      final c = await pumpApp(tester, size);
+      await signIn(tester, c, 'owner@shop.com');
+      await visit(tester, c, '/insights');
+      expect(find.text('Staff performance'), findsOneWidget);
+      expect(find.text('Revenue by employee'), findsOneWidget);
+      for (final (tab, heading) in [
+        ('Customers', 'Customers'),
+        ('Products', 'Products'),
+        ('Expiring', 'Expiring stock'),
+        ('Receipts', 'Receipts'),
+      ]) {
+        await tester.tap(find.widgetWithText(Tab, tab));
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+        await tester.pumpAndSettle();
+        expect(find.text(heading), findsWidgets, reason: tab);
+      }
+    });
+  }
+
+  testWidgets('Pro insights drill down: staff trend, customer receipts, product deliveries', (tester) async {
+    final c = await pumpApp(tester, const Size(1440, 1000));
+    await signIn(tester, c, 'owner@shop.com');
+    await visit(tester, c, '/insights');
+    await tester.tap(find.text('Grace (Cashier)').first);
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+    await tester.pumpAndSettle();
+    expect(find.text('Sales per day'), findsOneWidget);
+    expect(find.text('What they sell most'), findsOneWidget);
+    Navigator.of(tester.element(find.text('Sales per day'))).pop(); // close the sheet
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(Tab, 'Customers'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Wanjiku'), findsWidgets);
+
+    await tester.tap(find.widgetWithText(Tab, 'Expiring'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('batch'), findsOneWidget, reason: 'demo milk and bread carry expiry dates');
+  });
+
+  testWidgets('Basic: Pro insights are locked with "pay more to unlock"', (tester) async {
+    final c = await pumpApp(tester, const Size(1440, 900), plan: 'basic');
+    await signIn(tester, c, 'manager@shop.com');
+    await visit(tester, c, '/insights');
+    expect(find.text('Pay more to unlock'), findsOneWidget);
+    await tester.tap(find.text('Pay more to unlock'));
+    await tester.pumpAndSettle();
+    expect(find.text('Staff & customer performance is part of Dukaflow Pro.'), findsOneWidget);
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+
+    // Receipts: today works, older periods are locked.
+    await tester.tap(find.widgetWithText(Tab, 'Receipts'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ChoiceChip, '30 days'));
+    await tester.pumpAndSettle();
+    expect(find.text('Receipt archive is part of Dukaflow Pro.'), findsOneWidget);
+  });
+
+  testWidgets('stock entry waits for a manager to turn on stock capture', (tester) async {
+    final c = await pumpApp(tester, const Size(1440, 900), plan: 'pro');
+    demo.captureDevices[c.read(deviceIdentityProvider).id] = 'Test PC';
+    await signIn(tester, c, 'manager@shop.com');
+    await visit(tester, c, '/dashboard');
+    expect(find.text('Stock capture'), findsOneWidget);
+    expect(find.textContaining('Off: turn on'), findsOneWidget);
+
+    // Counting from the product page asks to turn capture on first.
+    await visit(tester, c, '/products/demo-p1');
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Count'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await tester.pumpAndSettle();
+    expect(find.text('Stock capture is off'), findsOneWidget);
+    await tester.tap(find.text('Turn on'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('For 2 hours'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await tester.pumpAndSettle();
+    expect(demo.captureOn, isTrue);
+    expect(find.widgetWithText(TextField, 'Counted on the shelf'), findsOneWidget, reason: 'the count dialog opens');
+  });
+
+  testWidgets('receiving with an expiry date (Pro)', (tester) async {
+    final c = await pumpApp(tester, const Size(1440, 900));
+    await signIn(tester, c, 'manager@shop.com');
+    await visit(tester, c, '/stock/receive');
+    await tester.enterText(find.byType(TextField).first, '6161100110012');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Expiry date'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('expires'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Receive stock'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.pumpAndSettle();
+    final moves = await tester.runAsync(() => c.read(inventoryApiProvider).movements(limit: 1));
+    expect(moves!.single.expiryDate, isNotNull);
+  });
+
   testWidgets('clerks are not sent stock alerts', (tester) async {
     final c = await pumpApp(tester, const Size(1440, 900));
     await signIn(tester, c, 'clerk@shop.com');

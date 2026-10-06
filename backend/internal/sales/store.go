@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -75,9 +76,10 @@ func (s *Store) Create(ctx context.Context, cashierID uuid.UUID, in CreateInput)
 		var receiptNo int64
 		if err := tx.QueryRow(ctx,
 			`INSERT INTO sales (client_sale_id, location_id, cashier_id, subtotal_cents, tax_cents, total_cents,
-			                    discount_cents, created_at)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id, receipt_no`,
+			                    discount_cents, created_at, customer_name, customer_phone)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id, receipt_no`,
 			in.ClientSaleID, loc, cashierID, total-tax, tax, total, in.DiscountCents, *in.CreatedAt,
+			in.CustomerName, in.CustomerPhone,
 		).Scan(&saleID, &receiptNo); err != nil {
 			return err
 		}
@@ -268,14 +270,15 @@ func deductStock(ctx context.Context, tx pgx.Tx, l pricedLine, loc, saleID, user
 const selectSale = `
 SELECT s.id, s.client_sale_id, s.receipt_no, s.location_id, s.cashier_id, u.name, s.subtotal_cents, s.tax_cents,
        s.discount_cents, s.total_cents, s.status::text, s.needs_review, s.created_at,
-       COALESCE((SELECT sum(qty) FROM sale_items i WHERE i.sale_id = s.id), 0)::float8
+       COALESCE((SELECT sum(qty) FROM sale_items i WHERE i.sale_id = s.id), 0)::float8,
+       s.customer_name, s.customer_phone
 FROM sales s JOIN users u ON u.id = s.cashier_id`
 
 func scanSale(row pgx.Row) (Sale, error) {
 	var x Sale
 	err := row.Scan(&x.ID, &x.ClientSaleID, &x.ReceiptNo, &x.LocationID, &x.CashierID, &x.CashierName,
 		&x.SubtotalCents, &x.TaxCents, &x.DiscountCents, &x.TotalCents, &x.Status, &x.NeedsReview, &x.CreatedAt,
-		&x.ItemCount)
+		&x.ItemCount, &x.CustomerName, &x.CustomerPhone)
 	return x, err
 }
 
@@ -339,9 +342,20 @@ func (r Range) args() []any { return []any{r.From, r.To, r.CashierID, r.Location
 
 // List returns sale headers (without lines), newest first.
 func (s *Store) List(ctx context.Context, r Range, limit int) ([]Sale, error) {
+	return s.Search(ctx, r, "", limit, 0)
+}
+
+// Search lists sale headers like List, matching `q` against the receipt
+// number, the customer's phone or name, and the cashier's name.
+func (s *Store) Search(ctx context.Context, r Range, q string, limit, offset int) ([]Sale, error) {
+	q = strings.TrimPrefix(strings.TrimSpace(q), "#")
+	phone := NormalizePhone(q)
 	rows, err := s.pool.Query(ctx, selectSale+`
 		WHERE `+filter+`
-		ORDER BY s.created_at DESC, s.receipt_no DESC LIMIT $5`, append(r.args(), limit)...)
+		  AND ($6 = '' OR s.receipt_no::text = $6 OR s.customer_name ILIKE '%' || $6 || '%'
+		       OR u.name ILIKE '%' || $6 || '%' OR ($8 <> '' AND s.customer_phone LIKE '%' || $8 || '%'))
+		ORDER BY s.created_at DESC, s.receipt_no DESC LIMIT $5 OFFSET $7`,
+		append(r.args(), limit, q, offset, phone)...)
 	if err != nil {
 		return nil, err
 	}
@@ -360,6 +374,45 @@ type MethodTotal struct {
 	Method      string `json:"method"`
 	AmountCents int64  `json:"amount_cents"`
 	Count       int    `json:"count"`
+}
+
+// Copy is one time someone opened or reprinted a receipt.
+type Copy struct {
+	UserName  string    `json:"user_name"`
+	Reason    string    `json:"reason"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// RecordCopy logs that `user` opened a copy of a receipt, for auditing.
+func (s *Store) RecordCopy(ctx context.Context, saleID, user uuid.UUID, reason string) error {
+	tag, err := s.pool.Exec(ctx, `
+		INSERT INTO receipt_copies (sale_id, user_id, reason) SELECT id, $2, $3 FROM sales WHERE id = $1`,
+		saleID, user, reason)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return httpx.NotFound("sale not found")
+	}
+	return nil
+}
+
+func (s *Store) Copies(ctx context.Context, saleID uuid.UUID) ([]Copy, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT COALESCE(u.name, 'Unknown'), c.reason, c.created_at
+		FROM receipt_copies c LEFT JOIN users u ON u.id = c.user_id
+		WHERE c.sale_id = $1 ORDER BY c.created_at DESC LIMIT 50`, saleID)
+	if err != nil {
+		return nil, err
+	}
+	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Copy, error) {
+		var c Copy
+		return c, row.Scan(&c.UserName, &c.Reason, &c.CreatedAt)
+	})
+	if items == nil {
+		items = []Copy{}
+	}
+	return items, err
 }
 
 // Summary is an end-of-day style roll-up of completed sales.

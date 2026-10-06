@@ -110,7 +110,7 @@ func (s *Store) Record(ctx context.Context, userID uuid.UUID, in BatchInput) ([]
 
 // recordOne applies one movement and returns it with the product's reorder level.
 func recordOne(ctx context.Context, tx pgx.Tx, loc, userID uuid.UUID, typ, note string, it ItemInput) (Movement, float64, error) {
-	m := Movement{ProductID: it.ProductID, LocationID: loc, Type: typ, Note: note, UserID: &userID}
+	m := Movement{ProductID: it.ProductID, LocationID: loc, Type: typ, Note: note, UserID: &userID, ExpiryDate: it.ExpiryDate}
 	var (
 		trackStock bool
 		reorder    float64
@@ -156,9 +156,9 @@ func recordOne(ctx context.Context, tx pgx.Tx, loc, userID uuid.UUID, typ, note 
 
 	// A count that matches the shelf still gets a zero-delta row, as an audit trail.
 	if err := tx.QueryRow(ctx,
-		`INSERT INTO stock_movements (product_id, location_id, delta, type, note, user_id)
-		 VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, created_at`,
-		it.ProductID, loc, m.Delta, typ, note, userID).Scan(&m.ID, &m.CreatedAt); err != nil {
+		`INSERT INTO stock_movements (product_id, location_id, delta, type, note, user_id, expiry_date)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7::date) RETURNING id, created_at`,
+		it.ProductID, loc, m.Delta, typ, note, userID, it.ExpiryDate).Scan(&m.ID, &m.CreatedAt); err != nil {
 		return m, 0, err
 	}
 	_, err = tx.Exec(ctx,
@@ -236,7 +236,7 @@ func (s *Store) Movements(ctx context.Context, mp MovementParams) ([]Movement, e
 		SELECT * FROM (
 			SELECT m.id, m.product_id, p.name, m.location_id, m.type::text, m.delta::float8,
 			       (sum(m.delta) OVER (PARTITION BY m.product_id, m.location_id ORDER BY m.created_at, m.id))::float8,
-			       m.note, m.user_id, u.name, m.created_at
+			       m.note, m.user_id, u.name, m.created_at, to_char(m.expiry_date, 'YYYY-MM-DD')
 			FROM stock_movements m
 			JOIN products p ON p.id = m.product_id
 			LEFT JOIN users u ON u.id = m.user_id
@@ -250,7 +250,7 @@ func (s *Store) Movements(ctx context.Context, mp MovementParams) ([]Movement, e
 	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Movement, error) {
 		var m Movement
 		return m, row.Scan(&m.ID, &m.ProductID, &m.ProductName, &m.LocationID, &m.Type, &m.Delta,
-			&m.QtyAfter, &m.Note, &m.UserID, &m.UserName, &m.CreatedAt)
+			&m.QtyAfter, &m.Note, &m.UserID, &m.UserName, &m.CreatedAt, &m.ExpiryDate)
 	})
 	if items == nil {
 		items = []Movement{}

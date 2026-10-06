@@ -81,6 +81,8 @@ class Sale {
     this.changeCents,
     this.duplicate = false,
     this.stockAfter = const [],
+    this.customerName = '',
+    this.customerPhone = '',
   });
 
   factory Sale.fromJson(Map<String, dynamic> json) => _$SaleFromJson(json);
@@ -120,6 +122,12 @@ class Sale {
   /// Only on a newly created sale.
   @JsonKey(defaultValue: [])
   final List<StockAfterSale> stockAfter;
+
+  /// The customer, when the cashier recorded one.
+  @JsonKey(defaultValue: '')
+  final String customerName;
+  @JsonKey(defaultValue: '')
+  final String customerPhone;
 
   int get grossCents => totalCents + discountCents;
 
@@ -176,6 +184,8 @@ class SaleDraft {
     this.discountCents = 0,
     this.createdAt,
     this.cashierId,
+    this.customerName = '',
+    this.customerPhone = '',
   });
 
   factory SaleDraft.fromJson(Map<String, dynamic> json) => SaleDraft(
@@ -183,6 +193,8 @@ class SaleDraft {
     discountCents: (json['discount_cents'] as num?)?.toInt() ?? 0,
     createdAt: json['created_at'] == null ? null : DateTime.parse(json['created_at'] as String),
     cashierId: json['cashier_id'] as String?,
+    customerName: json['customer_name'] as String? ?? '',
+    customerPhone: json['customer_phone'] as String? ?? '',
     items: [for (final i in json['items'] as List) SaleLineDraft.fromJson(i as Map<String, dynamic>)],
     payments: [for (final p in json['payments'] as List) Payment.fromJson(p as Map<String, dynamic>)],
   );
@@ -196,11 +208,17 @@ class SaleDraft {
   /// Who rang the sale up, for uploads made later by someone else.
   final String? cashierId;
 
+  /// An optional customer, for customer reports and finding receipts.
+  final String customerName;
+  final String customerPhone;
+
   Map<String, dynamic> toJson() => {
     'client_sale_id': clientSaleId,
     if (cashierId != null) 'cashier_id': cashierId,
     'discount_cents': discountCents,
     if (createdAt != null) 'created_at': createdAt!.toUtc().toIso8601String(),
+    if (customerName.isNotEmpty) 'customer_name': customerName,
+    if (customerPhone.isNotEmpty) 'customer_phone': customerPhone,
     'items': [for (final i in items) i.toJson()],
     'payments': [for (final p in payments) p.toJson()],
   };

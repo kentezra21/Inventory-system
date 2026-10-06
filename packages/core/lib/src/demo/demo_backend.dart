@@ -32,8 +32,24 @@ class DemoBackend implements HttpClientAdapter {
       if (opening > 0) _move(product['id'] as String, 'receive', opening, 'Opening stock', 'owner');
     }
     _seedSalesHistory();
+    _datePerishables();
     _pendingLow.clear();
   }
+
+  /// Opening stock of fresh food gets expiry dates, so the expiry report has
+  /// something to show.
+  void _datePerishables() {
+    final today = DateTime.now();
+    var n = 0;
+    for (final m in _movements) {
+      final name = (m['product_name'] as String).toLowerCase();
+      if (m['type'] == 'receive' && (name.contains('milk') || name.contains('bread') || name.contains('yog'))) {
+        m['expiry_date'] = _day(today.add(Duration(days: [2, 5, 9, 1][n++ % 4])));
+      }
+    }
+  }
+
+  String _day(DateTime d) => '${d.year}-${'${d.month}'.padLeft(2, '0')}-${'${d.day}'.padLeft(2, '0')}';
 
   final Duration latency;
   final Duration walkInEvery;
@@ -47,6 +63,20 @@ class DemoBackend implements HttpClientAdapter {
 
   /// Devices set up for scanning: device id → name.
   final captureDevices = <String, String>{};
+
+  /// Stock capture mode. On by default for an unmanaged demo so stock can be
+  /// entered straight away; off when acting as a shop on a plan.
+  late bool captureOn = plan == null;
+  DateTime? _captureUntil;
+  String _captureBy = '';
+
+  /// Receipt copies opened: sale id → entries.
+  final _copies = <String, List<Map<String, dynamic>>>{};
+
+  bool get _pro => plan != 'basic';
+
+  ResponseBody _proOnly(String label) =>
+      _error(403, 'plan_feature', '$label is part of Dukaflow Pro. Call or WhatsApp 0712 345 678.');
   final _products = <String, Map<String, dynamic>>{};
   final _barcodes = <String, String>{}; // barcode → product id
   final _movements = <Map<String, dynamic>>[]; // oldest first
@@ -153,9 +183,44 @@ class DemoBackend implements HttpClientAdapter {
       return _json(200, {'items': _locations});
     }
     if (path == '/inventory/levels' && method == 'GET') return _levels(options.uri.queryParameters);
+    if (path == '/inventory/capture-mode') {
+      if (method == 'PUT') {
+        if (role != 'owner' && role != 'admin' && role != 'manager') return _forbidden();
+        captureOn = body['on'] == true;
+        final hours = (body['hours'] as num?)?.toInt();
+        _captureUntil = captureOn && hours != null ? DateTime.now().add(Duration(hours: hours)) : null;
+        _captureBy = _user(role)['name'] as String;
+      }
+      if (_captureUntil != null && DateTime.now().isAfter(_captureUntil!)) {
+        captureOn = false;
+        _captureUntil = null;
+      }
+      return _json(200, {
+        'on': captureOn,
+        'since': captureOn ? DateTime.now().toUtc().toIso8601String() : null,
+        'until': _captureUntil?.toUtc().toIso8601String(),
+        'changed_by': _captureBy,
+      });
+    }
+    if (path == '/inventory/expiring' && method == 'GET') {
+      if (!_pro) return _proOnly('Expiry tracking');
+      return _expiring(int.tryParse(options.uri.queryParameters['days'] ?? '') ?? 30);
+    }
     if (path == '/inventory/movements') {
       if (method == 'GET') return _history(options.uri.queryParameters);
-      if (method == 'POST') return role == 'cashier' ? _forbidden() : _record(body, role);
+      if (method == 'POST') {
+        if (role == 'cashier') return _forbidden();
+        if (!captureOn) {
+          return _error(
+            403,
+            'capture_mode_off',
+            'Stock entry is off. A manager can turn on stock capture from the dashboard.',
+          );
+        }
+        final dated = ((body['items'] as List?) ?? const []).any((i) => (i as Map)['expiry_date'] != null);
+        if (dated && !_pro) return _proOnly('Expiry tracking');
+        return _record(body, role);
+      }
     }
 
     if (segments.isNotEmpty && segments.first == 'sales') {
@@ -166,12 +231,42 @@ class DemoBackend implements HttpClientAdapter {
         case ('POST', 1):
           return _sell(body, role);
         case ('GET', 1):
+          final from = DateTime.tryParse(q['from'] ?? '');
+          if (!_pro && from != null && from.isBefore(DateTime.now().subtract(const Duration(hours: 48)))) {
+            return _error(403, 'plan_feature', 'Older receipts are kept in the receipt archive, part of Dukaflow Pro.');
+          }
+          final search = (q['q'] ?? '').trim().replaceFirst('#', '').toLowerCase();
+          final phone = search.replaceAll(RegExp(r'[^0-9+]'), '');
+          bool matches(Map<String, dynamic> x) =>
+              search.isEmpty ||
+              '${x['receipt_no']}' == search ||
+              (x['customer_name'] as String? ?? '').toLowerCase().contains(search) ||
+              (x['cashier_name'] as String).toLowerCase().contains(search) ||
+              (phone.isNotEmpty && (x['customer_phone'] as String? ?? '').contains(phone));
           return _json(200, {
             'items': [
-              for (final x in _salesIn(q, mine).toList().reversed.take(int.tryParse(q['limit'] ?? '') ?? 50))
+              for (final x
+                  in _salesIn(q, mine)
+                      .where(matches)
+                      .toList()
+                      .reversed
+                      .skip(int.tryParse(q['offset'] ?? '') ?? 0)
+                      .take(int.tryParse(q['limit'] ?? '') ?? 50))
                 _saleJson(x, withLines: false),
             ],
           });
+        case ('POST', 3) when segments[2] == 'copies':
+          final x = _sales.where((x) => x['id'] == segments[1]);
+          if (x.isEmpty) return _error(404, 'not_found', 'sale not found');
+          (_copies[segments[1]] ??= []).insert(0, {
+            'user_name': _user(role)['name'],
+            'reason': body['reason'] ?? '',
+            'created_at': DateTime.now().toUtc().toIso8601String(),
+          });
+          return _json(201, {'items': _copies[segments[1]]});
+        case ('GET', 3) when segments[2] == 'copies':
+          if (!_pro) return _proOnly('Receipt archive');
+          return _json(200, {'items': _copies[segments[1]] ?? const []});
         case ('GET', 2) when segments[1] == 'summary':
           return _json(200, _summary(_salesIn(q, mine), withCost: mine == null));
         case ('GET', 2):
@@ -214,6 +309,20 @@ class DemoBackend implements HttpClientAdapter {
           return _stockValue();
         case 'forecast':
           return _forecast(int.tryParse(q['days'] ?? '') ?? 28, int.tryParse(q['cover'] ?? '') ?? 14);
+        case 'staff':
+          if (!_pro) return _proOnly('Staff & customer performance');
+          return _staff(_salesIn(q, null), offset);
+        case 'customers':
+          if (!_pro) return _proOnly('Staff & customer performance');
+          return _customers(_salesIn(q, null));
+        case 'products' when segments.length == 2:
+          if (!_pro) return _proOnly('Product insights');
+          return _productInsights(int.tryParse(q['days'] ?? '') ?? 30);
+        case 'products' when segments.length == 4 && segments[3] == 'deliveries':
+          if (!_pro) return _proOnly('Product insights');
+          final p = _products[segments[2]];
+          if (p == null) return _error(404, 'not_found', 'product not found');
+          return _json(200, {'name': p['name'], 'items': _fifo(segments[2]).reversed.toList()});
       }
     }
 
@@ -509,7 +618,14 @@ class DemoBackend implements HttpClientAdapter {
       }
       deltas[id] = _round(delta);
     }
-    final moved = [for (final MapEntry(:key, :value) in deltas.entries) _move(key, type as String, value, note, role)];
+    final expiry = {
+      for (final it in items)
+        if (it['expiry_date'] != null) it['product_id'].toString(): it['expiry_date'].toString(),
+    };
+    final moved = [
+      for (final MapEntry(:key, :value) in deltas.entries)
+        _move(key, type as String, value, note, role)..addAll({if (expiry[key] != null) 'expiry_date': expiry[key]}),
+    ];
     _flushLow();
     return _json(201, {'items': moved});
   }
@@ -574,6 +690,13 @@ class DemoBackend implements HttpClientAdapter {
       final count = 6 + rng.nextInt(9) + (day.weekday >= DateTime.friday ? 4 : 0);
       for (var i = 0; i < count; i++) {
         final atKiosk = rng.nextInt(10) < 3;
+        const regulars = [
+          ('Wanjiku', '0712000111'),
+          ('Otieno', '0722000222'),
+          ('Achieng', '0733000333'),
+          ('Kamau', '0711000444'),
+        ];
+        final regular = rng.nextInt(10) < 4 ? regulars[rng.nextInt(regulars.length)] : null;
         final at = day.add(Duration(hours: 8 + rng.nextInt(11), minutes: rng.nextInt(60)));
         final lines = <Map<String, dynamic>>[];
         for (final p in (products.toList()..shuffle(rng)).take(1 + rng.nextInt(3))) {
@@ -595,6 +718,8 @@ class DemoBackend implements HttpClientAdapter {
           role: atKiosk || rng.nextBool() ? 'cashier' : 'manager',
           at: at.toUtc(),
           locationId: atKiosk ? _kiosk['id'] : null,
+          customerName: regular == null ? '' : regular.$1,
+          customerPhone: regular == null ? '' : regular.$2,
         );
       }
     }
@@ -618,6 +743,8 @@ class DemoBackend implements HttpClientAdapter {
     required String role,
     required DateTime at,
     String? locationId,
+    String customerName = '',
+    String customerPhone = '',
   }) {
     final gross = lines.fold<int>(0, (a, l) => a + (l['line_total_cents'] as int));
     final total = gross - discount;
@@ -644,6 +771,8 @@ class DemoBackend implements HttpClientAdapter {
       'status': 'completed',
       'needs_review': false,
       'created_at': at,
+      'customer_name': customerName,
+      'customer_phone': customerPhone,
       'item_count': lines.fold<double>(0, (a, l) => a + (l['qty'] as double)),
       'items': lines,
       'payments': payments,
@@ -786,6 +915,8 @@ class DemoBackend implements HttpClientAdapter {
       role: role,
       at: (offline ? DateTime.tryParse(body['created_at']?.toString() ?? '')?.toUtc() : null) ?? DateTime.now().toUtc(),
       locationId: body['location_id']?.toString(),
+      customerName: (body['customer_name'] ?? '').toString().trim(),
+      customerPhone: (body['customer_phone'] ?? '').toString().replaceAll(RegExp(r'[^0-9+]'), ''),
     );
     if (unsettled) sale['needs_review'] = true;
     final after = <Map<String, dynamic>>[];
@@ -916,6 +1047,233 @@ class DemoBackend implements HttpClientAdapter {
           {'id': key, 'name': value.$1, 'total_cents': value.$2, 'sale_count': value.$3, 'item_count': value.$4},
       ],
     });
+  }
+
+  // Pro reports ---------------------------------------------------------------
+
+  ResponseBody _staff(Iterable<Map<String, dynamic>> sales, int offsetMinutes) {
+    final byCashier = <String, List<Map<String, dynamic>>>{};
+    for (final x in sales) {
+      (byCashier[x['cashier_id'] as String] ??= []).add(x);
+    }
+    String key(DateTime d) => d.toUtc().add(Duration(minutes: offsetMinutes)).toIso8601String().substring(0, 10);
+    final days = <String>{for (final x in sales) key(x['created_at'] as DateTime)}.toList()..sort();
+    final rows = [
+      for (final MapEntry(:key, :value) in byCashier.entries)
+        () {
+          final total = value.fold<int>(0, (a, x) => a + (x['total_cents'] as int));
+          final items = value.fold<double>(0, (a, x) => a + (x['item_count'] as double));
+          final worked = {for (final x in value) key0(x['created_at'] as DateTime, offsetMinutes)}.length;
+          final perDay = <String, (int, int)>{};
+          for (final x in value) {
+            final k = key0(x['created_at'] as DateTime, offsetMinutes);
+            final (t, c) = perDay[k] ?? (0, 0);
+            perDay[k] = (t + (x['total_cents'] as int), c + 1);
+          }
+          return {
+            'id': key,
+            'name': value.first['cashier_name'],
+            'role': key.replaceFirst('demo-', ''),
+            'sale_count': value.length,
+            'total_cents': total,
+            'discount_cents': value.fold<int>(0, (a, x) => a + (x['discount_cents'] as int)),
+            'items': items,
+            'avg_ticket_cents': total ~/ value.length,
+            'items_per_sale': (items / value.length * 10).round() / 10,
+            'days_worked': worked,
+            'per_day_cents': worked == 0 ? 0 : total ~/ worked,
+            'customers': value.where((x) => (x['customer_phone'] as String? ?? '').isNotEmpty).length,
+            'last_sale': (value.last['created_at'] as DateTime).toIso8601String(),
+            'daily': [
+              for (final d in days) {'date': d, 'total_cents': perDay[d]?.$1 ?? 0, 'sale_count': perDay[d]?.$2 ?? 0},
+            ],
+          };
+        }(),
+    ]..sort((a, b) => (b['total_cents'] as int) - (a['total_cents'] as int));
+    return _json(200, {'items': rows});
+  }
+
+  static String key0(DateTime d, int offsetMinutes) =>
+      d.toUtc().add(Duration(minutes: offsetMinutes)).toIso8601String().substring(0, 10);
+
+  ResponseBody _customers(Iterable<Map<String, dynamic>> sales) {
+    final byPhone = <String, List<Map<String, dynamic>>>{};
+    for (final x in sales.where((x) => (x['customer_phone'] as String? ?? '').isNotEmpty)) {
+      (byPhone[x['customer_phone'] as String] ??= []).add(x);
+    }
+    final first = sales.isEmpty ? null : sales.first['created_at'] as DateTime;
+    final rows = [
+      for (final MapEntry(:key, :value) in byPhone.entries)
+        {
+          'phone': key,
+          'name': value.last['customer_name'],
+          'visits': value.length,
+          'total_cents': value.fold<int>(0, (a, x) => a + (x['total_cents'] as int)),
+          'avg_ticket_cents': value.fold<int>(0, (a, x) => a + (x['total_cents'] as int)) ~/ value.length,
+          'first_visit': (value.first['created_at'] as DateTime).toIso8601String(),
+          'last_visit': (value.last['created_at'] as DateTime).toIso8601String(),
+          'returning': _sales.any(
+            (x) => x['customer_phone'] == key && first != null && (x['created_at'] as DateTime).isBefore(first),
+          ),
+        },
+    ]..sort((a, b) => (b['total_cents'] as int) - (a['total_cents'] as int));
+    final identified = byPhone.values.expand((v) => v);
+    return _json(200, {
+      'items': rows,
+      'summary': {
+        'customers': rows.length,
+        'returning': rows.where((r) => r['returning'] == true || (r['visits'] as int) > 1).length,
+        'identified_sales': identified.length,
+        'identified_cents': identified.fold<int>(0, (a, x) => a + (x['total_cents'] as int)),
+        'all_sales': sales.length,
+        'all_cents': sales.fold<int>(0, (a, x) => a + (x['total_cents'] as int)),
+      },
+    });
+  }
+
+  /// Deliveries of a product, oldest first, sold oldest-first.
+  List<Map<String, dynamic>> _fifo(String productId) {
+    final out = <Map<String, dynamic>>[];
+    var first = 0;
+    var debt = 0.0;
+    for (final m in _movements.where((m) => m['product_id'] == productId)) {
+      final delta = (m['delta'] as num).toDouble();
+      final at = m['created_at'] as String;
+      if (m['type'] == 'receive' && delta > 0) {
+        final repay = min(debt, delta);
+        debt -= repay;
+        out.add({
+          'received_at': at,
+          'qty': delta,
+          'remaining': _round(delta - repay),
+          'expiry_date': m['expiry_date'],
+          'sold_out_at': delta - repay <= 0 ? at : null,
+          'opening': m['note'] == 'Opening stock',
+        });
+      } else if (delta > 0 && out.isNotEmpty) {
+        out.last['qty'] = _round((out.last['qty'] as double) + delta);
+        out.last['remaining'] = _round((out.last['remaining'] as double) + delta);
+        out.last['sold_out_at'] = null;
+        first = min(first, out.length - 1);
+      } else if (delta < 0) {
+        var need = -delta;
+        while (need > 0 && first < out.length) {
+          final d = out[first];
+          final take = min(need, d['remaining'] as double);
+          d['remaining'] = _round((d['remaining'] as double) - take);
+          need = _round(need - take);
+          if (d['remaining'] == 0) {
+            d['sold_out_at'] ??= at;
+            first++;
+          }
+        }
+        debt += need;
+      }
+    }
+    return out;
+  }
+
+  ResponseBody _expiring(int days) {
+    final today = DateTime.now();
+    final start = DateTime(today.year, today.month, today.day);
+    final rows = <Map<String, dynamic>>[];
+    for (final id in {
+      for (final m in _movements)
+        if (m['expiry_date'] != null) m['product_id'] as String,
+    }) {
+      final p = _products[id]!;
+      for (final d in _fifo(id)) {
+        if (d['expiry_date'] == null || (d['remaining'] as double) <= 0) continue;
+        final left = DateTime.parse(d['expiry_date'] as String).difference(start).inDays;
+        if (left > days) continue;
+        rows.add({
+          'product_id': id,
+          'name': p['name'],
+          'sku': p['sku'],
+          'expiry_date': d['expiry_date'],
+          'days_left': left,
+          'remaining': d['remaining'],
+          'received_at': d['received_at'],
+          'price_cents': p['price_cents'],
+          'cost_cents': p['cost_cents'],
+        });
+      }
+    }
+    rows.sort((a, b) => (a['days_left'] as int) - (b['days_left'] as int));
+    return _json(200, {'items': rows});
+  }
+
+  ResponseBody _productInsights(int window) {
+    final since = DateTime.now().subtract(Duration(days: window));
+    final units = <String, double>{};
+    final revenue = <String, int>{};
+    final last = <String, DateTime>{};
+    for (final x in _sales) {
+      final at = x['created_at'] as DateTime;
+      for (final l in (x['items'] as List).cast<Map<String, dynamic>>()) {
+        final id = l['product_id'] as String;
+        if (last[id] == null || at.isAfter(last[id]!)) last[id] = at;
+        if (at.isBefore(since)) continue;
+        units[id] = (units[id] ?? 0) + (l['qty'] as double);
+        revenue[id] = (revenue[id] ?? 0) + (l['line_total_cents'] as int);
+      }
+    }
+    final rates = [for (final u in units.values) u / window]..sort();
+    double q(double p) => rates.isEmpty ? 0 : rates[min(rates.length - 1, (p * rates.length).floor())];
+    final rows = <Map<String, dynamic>>[];
+    for (final p in _products.values.where((p) => p['active'] == true && p['track_stock'] == true)) {
+      final id = p['id'] as String;
+      final u = units[id] ?? 0;
+      final perDay = (u / window * 100).round() / 100;
+      final onHand = (p['stock_qty'] as num).toDouble();
+      final deliveries = _fifo(id).where((d) => d['opening'] != true).toList();
+      final timed = deliveries.where((d) => d['sold_out_at'] != null).toList();
+      final current = deliveries.where((d) => (d['remaining'] as double) > 0).firstOrNull;
+      rows.add({
+        'id': id,
+        'name': p['name'],
+        'sku': p['sku'],
+        'on_hand': onHand,
+        'units': u,
+        'revenue_cents': revenue[id] ?? 0,
+        'per_day': perDay,
+        'days_of_cover': u == 0 ? null : (max(onHand, 0) / (u / window) * 10).round() / 10,
+        'last_sale': last[id]?.toIso8601String(),
+        'days_since_sale': last[id] == null
+            ? null
+            : (DateTime.now().difference(last[id]!).inHours / 24 * 10).round() / 10,
+        'pace': u == 0
+            ? (onHand > 0 ? 'not_selling' : 'idle')
+            : rates.length >= 4 && perDay >= q(0.75)
+            ? 'fast'
+            : rates.length >= 4 && perDay <= q(0.25)
+            ? 'slow'
+            : 'steady',
+        'avg_days_to_sell': timed.isEmpty
+            ? null
+            : timed
+                      .map(
+                        (d) =>
+                            DateTime.parse(
+                              d['sold_out_at'] as String,
+                            ).difference(DateTime.parse(d['received_at'] as String)).inHours /
+                            24,
+                      )
+                      .reduce((a, b) => a + b) /
+                  timed.length,
+        'deliveries_timed': timed.length,
+        'current_sold_share': current == null
+            ? null
+            : (((current['qty'] as double) - (current['remaining'] as double)) / (current['qty'] as double) * 100)
+                      .round() /
+                  100,
+        'current_days': current == null
+            ? null
+            : DateTime.now().difference(DateTime.parse(current['received_at'] as String)).inHours / 24,
+      });
+    }
+    rows.sort((a, b) => ((b['per_day'] as double) - (a['per_day'] as double)).sign.toInt());
+    return _json(200, {'items': rows, 'window_days': window});
   }
 
   int get _maxDevices => switch (plan) {

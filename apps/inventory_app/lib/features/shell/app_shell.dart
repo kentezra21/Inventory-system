@@ -33,6 +33,8 @@ class AppShell extends ConsumerWidget {
     final dests = [
       if (user?.role.canViewDashboard ?? false)
         const _Dest('/dashboard', 'Dashboard', Icons.space_dashboard_outlined, Icons.space_dashboard),
+      if (user?.role.canViewDashboard ?? false)
+        const _Dest('/insights', 'Insights', Icons.insights_outlined, Icons.insights),
       const _Dest('/products', 'Products', Icons.inventory_2_outlined, Icons.inventory_2),
       _Dest('/stock', 'Stock', Icons.warehouse_outlined, Icons.warehouse, badge: lowStock),
       const _Dest('/scan', 'Scan', Icons.qr_code_scanner_outlined, Icons.qr_code_scanner),

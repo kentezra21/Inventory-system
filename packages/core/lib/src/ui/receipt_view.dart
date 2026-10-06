@@ -1,5 +1,10 @@
-import 'package:core/core.dart';
 import 'package:flutter/material.dart';
+
+import '../models/product.dart';
+import '../models/sale.dart';
+import '../money.dart';
+import '../quantity.dart';
+import 'widgets.dart';
 
 /// Shows a recorded sale as a receipt. [products] (optional) lets it name
 /// items that are now running low after the sale.
@@ -8,6 +13,7 @@ Future<void> showReceiptDialog(
   Sale sale, {
   Map<String, String> productNames = const {},
   String closeLabel = 'Close',
+  bool copy = false,
 }) => showDialog<void>(
   context: context,
   builder: (context) => Dialog(
@@ -19,7 +25,7 @@ Future<void> showReceiptDialog(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            ReceiptView(sale: sale, productNames: productNames),
+            ReceiptView(sale: sale, productNames: productNames, copy: copy),
             const SizedBox(height: 20),
             FilledButton(onPressed: () => Navigator.of(context).pop(), child: Text(closeLabel)),
           ],
@@ -47,11 +53,61 @@ String formatDate(DateTime d) {
   return '${l.day} ${months[l.month - 1]} ${l.year}';
 }
 
+/// Value-added tax in a sale, per rate. Prices include VAT, so this is the
+/// part of the total that is tax, not an amount added on top.
+class VatLine {
+  const VatLine({required this.rateBp, required this.taxCents, required this.salesCents});
+
+  /// 1600 = 16%.
+  final int rateBp;
+  final int taxCents;
+
+  /// The sales (VAT included) taxed at this rate.
+  final int salesCents;
+
+  String get rateLabel => '${(rateBp / 100).toStringAsFixed(rateBp % 100 == 0 ? 0 : 2)}%';
+}
+
+/// Splits a sale's tax by VAT rate. The sale discount is shared out across
+/// lines in proportion to their value, as the server does; the largest rate
+/// absorbs rounding so the lines add up to the receipt's tax exactly.
+List<VatLine> vatBreakdown(Sale sale) {
+  final gross = sale.items.fold<int>(0, (a, i) => a + i.lineTotalCents);
+  final sales = <int, double>{};
+  final tax = <int, double>{};
+  for (final i in sale.items) {
+    final share = gross == 0 ? 0.0 : sale.discountCents * i.lineTotalCents / gross;
+    final net = i.lineTotalCents - share;
+    sales[i.taxRateBp] = (sales[i.taxRateBp] ?? 0) + net;
+    tax[i.taxRateBp] = (tax[i.taxRateBp] ?? 0) + net * i.taxRateBp / (10000 + i.taxRateBp);
+  }
+  final lines = [
+    for (final rate in sales.keys.toList()..sort((a, b) => b - a))
+      VatLine(rateBp: rate, taxCents: tax[rate]!.round(), salesCents: sales[rate]!.round()),
+  ];
+  final taxed = lines.where((l) => l.rateBp > 0).toList();
+  if (taxed.isNotEmpty) {
+    final diff = sale.taxCents - taxed.fold<int>(0, (a, l) => a + l.taxCents);
+    if (diff != 0) {
+      final big = taxed.reduce((a, b) => a.taxCents >= b.taxCents ? a : b);
+      lines[lines.indexOf(big)] = VatLine(
+        rateBp: big.rateBp,
+        taxCents: big.taxCents + diff,
+        salesCents: big.salesCents,
+      );
+    }
+  }
+  return lines;
+}
+
 class ReceiptView extends StatelessWidget {
-  const ReceiptView({super.key, required this.sale, this.productNames = const {}});
+  const ReceiptView({super.key, required this.sale, this.productNames = const {}, this.copy = false});
 
   final Sale sale;
   final Map<String, String> productNames;
+
+  /// A reprint or archive copy: marked as such and without the change due.
+  final bool copy;
 
   @override
   Widget build(BuildContext context) {
@@ -76,7 +132,21 @@ class ReceiptView extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (sale.changeCents != null)
+        if (copy)
+          Container(
+            margin: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            decoration: BoxDecoration(
+              border: Border.all(color: scheme.outline),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Text(
+              'COPY',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.labelLarge?.copyWith(letterSpacing: 4, fontWeight: FontWeight.w700),
+            ),
+          ),
+        if (sale.changeCents != null && !copy)
           Container(
             margin: const EdgeInsets.only(bottom: 20),
             padding: const EdgeInsets.all(16),
@@ -127,6 +197,11 @@ class ReceiptView extends StatelessWidget {
             ),
           ),
         Text('${formatDate(sale.createdAt)}, ${formatTime(sale.createdAt)} · ${sale.cashierName}', style: muted),
+        if (sale.customerName.isNotEmpty || sale.customerPhone.isNotEmpty)
+          Text(
+            'Customer: ${[sale.customerName, sale.customerPhone].where((s) => s.isNotEmpty).join(' · ')}',
+            style: muted,
+          ),
         const SizedBox(height: 12),
         const Divider(),
         const SizedBox(height: 8),
@@ -157,7 +232,10 @@ class ReceiptView extends StatelessWidget {
           row('Discount', '−${formatCents(sale.discountCents)}'),
         ],
         row('Total', formatCents(sale.totalCents), style: theme.textTheme.titleMedium),
-        row('Includes tax', formatCents(sale.taxCents), style: muted),
+        for (final v in vatBreakdown(sale))
+          v.rateBp == 0
+              ? row('VAT exempt items', formatCents(v.salesCents), style: muted)
+              : row('VAT ${v.rateLabel} included', formatCents(v.taxCents), style: muted),
         const SizedBox(height: 8),
         for (final p in sale.payments)
           row(

@@ -43,12 +43,11 @@ const _$PaymentMethodEnumMap = {
   PaymentMethod.other: 'other',
 };
 
-StockAfterSale _$StockAfterSaleFromJson(Map<String, dynamic> json) =>
-    StockAfterSale(
-      productId: json['product_id'] as String,
-      qty: (json['qty'] as num).toDouble(),
-      reorderLevel: (json['reorder_level'] as num).toDouble(),
-    );
+StockAfterSale _$StockAfterSaleFromJson(Map<String, dynamic> json) => StockAfterSale(
+  productId: json['product_id'] as String,
+  qty: (json['qty'] as num).toDouble(),
+  reorderLevel: (json['reorder_level'] as num).toDouble(),
+);
 
 Sale _$SaleFromJson(Map<String, dynamic> json) => Sale(
   id: json['id'] as String,
@@ -65,16 +64,9 @@ Sale _$SaleFromJson(Map<String, dynamic> json) => Sale(
   needsReview: json['needs_review'] as bool,
   createdAt: DateTime.parse(json['created_at'] as String),
   itemCount: (json['item_count'] as num).toDouble(),
-  items:
-      (json['items'] as List<dynamic>?)
-          ?.map((e) => SaleItem.fromJson(e as Map<String, dynamic>))
-          .toList() ??
-      [],
+  items: (json['items'] as List<dynamic>?)?.map((e) => SaleItem.fromJson(e as Map<String, dynamic>)).toList() ?? [],
   payments:
-      (json['payments'] as List<dynamic>?)
-          ?.map((e) => Payment.fromJson(e as Map<String, dynamic>))
-          .toList() ??
-      [],
+      (json['payments'] as List<dynamic>?)?.map((e) => Payment.fromJson(e as Map<String, dynamic>)).toList() ?? [],
   changeCents: (json['change_cents'] as num?)?.toInt(),
   duplicate: json['duplicate'] as bool? ?? false,
   stockAfter:
@@ -82,6 +74,8 @@ Sale _$SaleFromJson(Map<String, dynamic> json) => Sale(
           ?.map((e) => StockAfterSale.fromJson(e as Map<String, dynamic>))
           .toList() ??
       [],
+  customerName: json['customer_name'] as String? ?? '',
+  customerPhone: json['customer_phone'] as String? ?? '',
 );
 
 MethodTotal _$MethodTotalFromJson(Map<String, dynamic> json) => MethodTotal(
@@ -97,8 +91,6 @@ SalesSummary _$SalesSummaryFromJson(Map<String, dynamic> json) => SalesSummary(
   discountCents: (json['discount_cents'] as num).toInt(),
   totalCents: (json['total_cents'] as num).toInt(),
   taxCents: (json['tax_cents'] as num).toInt(),
-  byMethod: (json['by_method'] as List<dynamic>)
-      .map((e) => MethodTotal.fromJson(e as Map<String, dynamic>))
-      .toList(),
+  byMethod: (json['by_method'] as List<dynamic>).map((e) => MethodTotal.fromJson(e as Map<String, dynamic>)).toList(),
   costCents: (json['cost_cents'] as num?)?.toInt(),
 );

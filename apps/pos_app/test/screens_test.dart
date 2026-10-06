@@ -121,6 +121,29 @@ void main() {
     }
   }
 
+  testWidgets('a sale with a customer; the receipt shows VAT as included', (tester) async {
+    final c = await pumpApp(tester, const Size(1440, 900));
+    await scan(tester, '6161100110012'); // milk: VAT exempt
+    await scan(tester, '6161100220011'); // sugar: 16%
+    await tester.tap(find.textContaining('Charge'));
+    await settle(tester);
+    await tester.tap(find.text('Add customer (optional)'));
+    await settle(tester);
+    await tester.enterText(find.widgetWithText(TextField, 'Customer phone'), '0712 345 678');
+    await tester.enterText(find.widgetWithText(TextField, 'Name (optional)'), 'Njeri');
+    await tester.tap(find.text('Exact'));
+    await settle(tester);
+    await tester.tap(find.textContaining('Complete'));
+    await settle(tester);
+    expect(find.text('Sale complete'), findsOneWidget);
+    expect(find.text('Customer: Njeri · 0712345678'), findsOneWidget);
+    // 185.00 sugar includes 25.52 VAT at 16%; milk is exempt.
+    expect(find.text('VAT 16% included'), findsOneWidget);
+    expect(find.text('25.52'), findsOneWidget);
+    expect(find.text('VAT exempt items'), findsOneWidget);
+    await done(tester, c);
+  });
+
   testWidgets('an expired subscription locks the till', (tester) async {
     final c = await pumpApp(tester, const Size(1440, 900), plan: 'basic', billing: 'locked');
     expect(find.text('Subscription expired'), findsOneWidget);

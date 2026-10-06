@@ -33,6 +33,9 @@ class _CheckoutDialogState extends ConsumerState<_CheckoutDialog> {
   final _discount = TextEditingController();
   final _cash = TextEditingController();
   final _reference = TextEditingController();
+  final _customerPhone = TextEditingController();
+  final _customerName = TextEditingController();
+  var _addCustomer = false;
   var _mode = _DiscountMode.none;
   var _method = PaymentMethod.cash;
   bool _busy = false;
@@ -53,6 +56,8 @@ class _CheckoutDialogState extends ConsumerState<_CheckoutDialog> {
     _discount.dispose();
     _cash.dispose();
     _reference.dispose();
+    _customerPhone.dispose();
+    _customerName.dispose();
     super.dispose();
   }
 
@@ -104,6 +109,8 @@ class _CheckoutDialogState extends ConsumerState<_CheckoutDialog> {
       discountCents: discount,
       createdAt: DateTime.now(),
       cashierId: user.id,
+      customerPhone: _addCustomer ? _customerPhone.text.trim() : '',
+      customerName: _addCustomer && _customerPhone.text.trim().isNotEmpty ? _customerName.text.trim() : '',
       items: [for (final l in widget.lines) SaleLineDraft.snapshot(l.product, l.qty.toDouble())],
       payments: [
         if (_total > 0)
@@ -366,6 +373,38 @@ class _CheckoutDialogState extends ConsumerState<_CheckoutDialog> {
                         ? 'Transaction code (optional)'
                         : 'Card reference (optional)',
                   ),
+                ),
+              const SizedBox(height: 12),
+              // An optional customer: for customer reports and finding their receipts later.
+              if (!_addCustomer)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: () => setState(() => _addCustomer = true),
+                    icon: const Icon(Icons.person_add_alt_1_outlined, size: 18),
+                    label: const Text('Add customer (optional)'),
+                  ),
+                )
+              else
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _customerPhone,
+                        autofocus: true,
+                        keyboardType: TextInputType.phone,
+                        decoration: const InputDecoration(labelText: 'Customer phone'),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: TextField(
+                        controller: _customerName,
+                        textCapitalization: TextCapitalization.words,
+                        decoration: const InputDecoration(labelText: 'Name (optional)'),
+                      ),
+                    ),
+                  ],
                 ),
               if (error != null) ...[const SizedBox(height: 12), Text(error, style: TextStyle(color: scheme.error))],
               const SizedBox(height: 24),

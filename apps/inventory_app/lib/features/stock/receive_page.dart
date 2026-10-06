@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../capture/capture_mode.dart';
 import 'product_search_dialog.dart';
 import 'stock_providers.dart';
 
@@ -21,6 +22,9 @@ class _Line {
 
   final Product product;
   final TextEditingController qty;
+
+  /// When these goods expire (Pro: expiry tracking).
+  DateTime? expiry;
 }
 
 class _ReceivePageState extends ConsumerState<ReceivePage> {
@@ -111,12 +115,22 @@ class _ReceivePageState extends ConsumerState<ReceivePage> {
       }
       quantities[l.product.id] = q;
     }
+    if (!await ensureCapture(context) || !mounted) return;
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      await ref.read(inventoryApiProvider).receive(quantities, note: _note.text.trim());
+      await ref
+          .read(inventoryApiProvider)
+          .receive(
+            quantities,
+            note: _note.text.trim(),
+            expiry: {
+              for (final l in _lines)
+                if (l.expiry != null) l.product.id: l.expiry!,
+            },
+          );
       invalidateStock(ref);
       if (!mounted) return;
       _snack('Received ${formatQty(_units)} units across ${_lines.length} products');
@@ -226,6 +240,8 @@ class _ReceivePageState extends ConsumerState<ReceivePage> {
               child: PageBody(
                 maxWidth: 820,
                 children: [
+                  ClipRRect(borderRadius: BorderRadius.circular(10), child: const CaptureBanner()),
+                  const SizedBox(height: 12),
                   TextField(
                     controller: _note,
                     decoration: const InputDecoration(
@@ -281,7 +297,7 @@ class _ReceivePageState extends ConsumerState<ReceivePage> {
   }
 }
 
-class _LineRow extends StatelessWidget {
+class _LineRow extends ConsumerWidget {
   const _LineRow({super.key, required this.line, required this.onChanged, required this.onRemove});
 
   final _Line line;
@@ -296,10 +312,31 @@ class _LineRow extends StatelessWidget {
     }
   }
 
+  Future<void> _pickExpiry(BuildContext context, WidgetRef ref) async {
+    final license = ref.read(licenseInfoProvider);
+    if (!license.has(Feature.expiryTracking)) {
+      await showContactSupport(context, license, feature: Feature.expiryTracking);
+      return;
+    }
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: line.expiry ?? now.add(const Duration(days: 7)),
+      firstDate: now.subtract(const Duration(days: 30)),
+      lastDate: now.add(const Duration(days: 365 * 5)),
+      helpText: 'Expires on',
+    );
+    if (picked != null) {
+      line.expiry = picked;
+      onChanged();
+    }
+  }
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final p = line.product;
+    final dated = ref.watch(licenseInfoProvider).has(Feature.expiryTracking);
     // Phones skip the steppers: scanning again adds one, and the field is editable.
     final roomy = MediaQuery.sizeOf(context).width >= 600;
     Widget stepButton(IconData icon, String tip, double by) => IconButton(
@@ -320,11 +357,22 @@ class _LineRow extends StatelessWidget {
               children: [
                 Text(p.name, style: theme.textTheme.titleSmall, maxLines: 1, overflow: TextOverflow.ellipsis),
                 Text(
-                  '${formatQty(p.stockQty)} on hand',
+                  '${formatQty(p.stockQty)} on hand'
+                  '${line.expiry == null ? '' : ' · expires ${line.expiry!.day}/${line.expiry!.month}/${line.expiry!.year}'}',
                   style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                 ),
               ],
             ),
+          ),
+          IconButton(
+            tooltip: dated ? 'Expiry date' : 'Expiry dates: pay more to unlock',
+            visualDensity: VisualDensity.compact,
+            icon: Icon(
+              dated ? (line.expiry == null ? Icons.event_outlined : Icons.event_available) : Icons.lock_clock_outlined,
+              size: 20,
+              color: line.expiry != null ? theme.colorScheme.primary : null,
+            ),
+            onPressed: () => _pickExpiry(context, ref),
           ),
           if (roomy) stepButton(Icons.remove, 'One less', -1),
           SizedBox(

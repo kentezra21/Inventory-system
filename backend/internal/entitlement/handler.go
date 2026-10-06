@@ -226,3 +226,35 @@ func (h *Handler) Release(w http.ResponseWriter, r *http.Request) error {
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
+
+// FeatureLocked is the error for a Pro feature the shop's plan doesn't include.
+func FeatureLocked(s license.State, f license.Feature) *httpx.Error {
+	label := string(f)
+	for _, c := range license.Catalog {
+		if c.Key == f {
+			label = c.Label
+		}
+	}
+	msg := label + " is part of Dukaflow Pro."
+	if s.Support != "" {
+		msg += " " + s.Support
+	}
+	return &httpx.Error{Status: http.StatusForbidden, Code: "plan_feature", Message: msg}
+}
+
+// RequireFeature refuses requests when the plan doesn't include f.
+func RequireFeature(m *Manager, f license.Feature) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if s := m.State(); !s.Has(f) {
+				httpx.WriteError(w, r, FeatureLocked(s, f))
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// Has reports whether the shop's plan includes f, for handlers that check
+// part of a request.
+func (m *Manager) Has(f license.Feature) bool { return m.State().Has(f) }

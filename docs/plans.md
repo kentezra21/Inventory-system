@@ -11,10 +11,12 @@ the shop's server enforces it, even while offline; the apps grey out what the pl
 | Devices that may scan barcodes and enter stock | 1 | 4 |
 | Manager dashboard | tables | charts with drill-down |
 | Low-stock alerts | on the dashboard | on the dashboard and the manager's phone |
-| Staff and customer performance | no | yes (coming) |
-| Product insights: fast and slow movers, time to sell out | no | yes (coming) |
-| Expiry tracking | no | yes (coming) |
-| Receipt archive for auditing | no | yes (coming) |
+| Staff and customer performance | no | yes |
+| Product insights: fast and slow movers, time to sell out | no | yes |
+| Expiry tracking | no | yes |
+| Receipt archive for auditing | today and yesterday | every receipt, with a copy log |
+
+The Pro features are described in [pro-features.md](pro-features.md).
 
 Every feature is a switch the developer can flip per shop (**Plan & billing** on the shop's page in the console), and
 the scanning-device limit can be raised or lowered per shop. Switches marked "Custom for this shop" differ from the

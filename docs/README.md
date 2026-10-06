@@ -3,6 +3,7 @@
 - [Architecture](architecture.md): system overview, design decisions, roadmap
 - [Dukaflow Console](console.md): the developer's monitoring, uptime, usage, errors and phone alerts
 - [Plans, billing and licensing](plans.md): Basic and Pro, feature switches, due dates and locks, scanning devices
+- [Pro features, stock capture and VAT](pro-features.md): insights, expiry, receipt archive, capture mode, VAT on receipts
 - [Minimum requirements](requirements.md): PCs, phones and servers
 
 ## Backend

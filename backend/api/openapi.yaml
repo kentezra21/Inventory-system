@@ -147,6 +147,120 @@ paths:
         "204": { description: Removed }
         "404": { $ref: "#/components/responses/Error" }
 
+  /api/v1/inventory/capture-mode:
+    get:
+      summary: Whether stock can be entered now
+      tags: [inventory]
+      responses:
+        "200": { description: Capture mode, content: { application/json: { schema: { $ref: "#/components/schemas/CaptureMode" } } } }
+    put:
+      summary: Turn stock capture on or off (owner, admin, manager)
+      tags: [inventory]
+      description: Stock entry (`POST /inventory/movements`) answers 403 `capture_mode_off` while capture is off.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [on]
+              properties:
+                on: { type: boolean }
+                hours: { type: integer, minimum: 1, maximum: 72, description: "Switch off after this long; omit for until turned off" }
+      responses:
+        "200": { description: Capture mode, content: { application/json: { schema: { $ref: "#/components/schemas/CaptureMode" } } } }
+
+  /api/v1/inventory/expiring:
+    get:
+      summary: Dated stock on the shelf expiring within `days` (Pro, owner, admin, manager)
+      tags: [insights]
+      parameters:
+        - { name: days, in: query, schema: { type: integer, minimum: 0, maximum: 365, default: 30 } }
+        - { $ref: "#/components/parameters/UtcOffset" }
+      responses:
+        "200":
+          description: Soonest first; expired batches have negative days_left
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        product_id: { type: string, format: uuid }
+                        name: { type: string }
+                        sku: { type: string }
+                        expiry_date: { type: string, format: date }
+                        days_left: { type: integer }
+                        remaining: { type: number }
+                        received_at: { type: string, format: date-time }
+                        price_cents: { type: integer }
+                        cost_cents: { type: integer }
+        "403": { description: "Not in the plan (`plan_feature`)" }
+
+  /api/v1/reports/staff:
+    get:
+      summary: Each employee's sales over a period, with a daily series (Pro)
+      tags: [insights]
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date-time }, description: "Default: 30 days ago" }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { $ref: "#/components/parameters/UtcOffset" }
+      responses:
+        "200": { description: "Staff by revenue: sale_count, total_cents, avg_ticket_cents, items_per_sale, days_worked, per_day_cents, customers, daily[]" }
+        "403": { description: "Not in the plan (`plan_feature`)" }
+
+  /api/v1/reports/customers:
+    get:
+      summary: Customers recorded at checkout, by spend (Pro)
+      tags: [insights]
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 50 } }
+      responses:
+        "200": { description: "items (phone, name, visits, total_cents, avg_ticket_cents, first_visit, last_visit, returning) and summary" }
+        "403": { description: "Not in the plan (`plan_feature`)" }
+
+  /api/v1/reports/products:
+    get:
+      summary: Product pace, days of cover and time to sell a delivery (Pro)
+      tags: [insights]
+      parameters:
+        - { name: days, in: query, schema: { type: integer, minimum: 7, maximum: 365, default: 30 } }
+      responses:
+        "200": { description: "items: units, per_day, pace (fast|steady|slow|not_selling|idle), days_of_cover, avg_days_to_sell, current_sold_share" }
+        "403": { description: "Not in the plan (`plan_feature`)" }
+
+  /api/v1/reports/products/{id}/deliveries:
+    get:
+      summary: A product's deliveries and how each sold, newest first (Pro)
+      tags: [insights]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: days, in: query, schema: { type: integer, minimum: 7, maximum: 730, default: 180 } }
+      responses:
+        "200": { description: "items: received_at, qty, remaining, expiry_date, sold_out_at, opening" }
+
+  /api/v1/sales/{id}/copies:
+    post:
+      summary: Log that a copy of a receipt was opened or reprinted
+      tags: [sales]
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, properties: { reason: { type: string, maxLength: 200 } } }
+      responses:
+        "201": { description: The copies logged for this receipt }
+    get:
+      summary: Who opened copies of a receipt (Pro, owner, admin, manager)
+      tags: [sales]
+      responses:
+        "200": { description: "items: user_name, reason, created_at" }
+
   /api/v1/telemetry:
     post:
       summary: App usage ping and error reports, forwarded to the developer console
@@ -776,6 +890,14 @@ components:
       description: Only sales rung up at this location
 
   schemas:
+    CaptureMode:
+      type: object
+      properties:
+        on: { type: boolean }
+        since: { type: string, format: date-time, nullable: true }
+        until: { type: string, format: date-time, nullable: true, description: "Null: until turned off" }
+        changed_by: { type: string }
+        changed_at: { type: string, format: date-time, nullable: true }
     Devices:
       type: object
       properties:

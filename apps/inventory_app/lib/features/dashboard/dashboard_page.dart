@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../ui/format.dart';
+import '../capture/capture_mode.dart';
 import '../products/product_providers.dart';
 import 'analytics.dart';
 
@@ -105,6 +106,8 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
             ],
           ),
           const SizedBox(height: 24),
+          const CaptureModeCard(),
+          const SizedBox(height: 16),
           const SalesAnalytics(),
           const SizedBox(height: 32),
           const SectionLabel('Catalog health'),

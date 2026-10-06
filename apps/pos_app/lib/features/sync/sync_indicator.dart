@@ -4,7 +4,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../data/local_db.dart';
 import '../../data/sync.dart';
-import '../sale/receipt_view.dart';
 
 /// App-bar badge: online or offline, and how many sales are waiting to
 /// upload. Tapping it shows the details and a "Sync now" button.

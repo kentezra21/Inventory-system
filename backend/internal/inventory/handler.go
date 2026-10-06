@@ -12,9 +12,17 @@ import (
 
 type Handler struct {
 	store *Store
+	// expiry reports whether the plan includes expiry tracking; nil allows it.
+	expiry func() bool
 }
 
 func NewHandler(store *Store) *Handler { return &Handler{store: store} }
+
+// WithExpiryCheck makes expiry dates on deliveries depend on the plan.
+func (h *Handler) WithExpiryCheck(allowed func() bool) *Handler {
+	h.expiry = allowed
+	return h
+}
 
 func (h *Handler) Locations(w http.ResponseWriter, r *http.Request) error {
 	items, err := h.store.Locations(r.Context())
@@ -35,6 +43,10 @@ func (h *Handler) Record(w http.ResponseWriter, r *http.Request) error {
 	}
 	if err := in.Normalize(); err != nil {
 		return err
+	}
+	if in.HasExpiry() && h.expiry != nil && !h.expiry() {
+		return &httpx.Error{Status: http.StatusForbidden, Code: "plan_feature",
+			Message: "Expiry tracking is part of Dukaflow Pro."}
 	}
 	items, err := h.store.Record(r.Context(), p.UserID, in)
 	if err != nil {

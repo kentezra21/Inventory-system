@@ -3,6 +3,7 @@ package sales
 import (
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -15,9 +16,28 @@ import (
 type Handler struct {
 	store *Store
 	now   func() time.Time
+	// archive reports whether the plan keeps the receipt archive; nil allows it.
+	archive func() bool
 }
 
 func NewHandler(store *Store) *Handler { return &Handler{store: store, now: time.Now} }
+
+// WithArchiveCheck limits receipts older than yesterday to plans with the
+// receipt archive.
+func (h *Handler) WithArchiveCheck(allowed func() bool) *Handler {
+	h.archive = allowed
+	return h
+}
+
+// archiveAllowed: recent receipts are always available (the till's Today
+// page, the live feed); older ones need the archive.
+func (h *Handler) archiveAllowed(rg Range) error {
+	if h.archive == nil || h.archive() || !rg.From.Before(h.now().Add(-48*time.Hour)) {
+		return nil
+	}
+	return &httpx.Error{Status: http.StatusForbidden, Code: "plan_feature",
+		Message: "Older receipts are kept in the receipt archive, part of Dukaflow Pro."}
+}
 
 func principal(r *http.Request) (auth.Principal, error) {
 	p, ok := auth.PrincipalFrom(r.Context())
@@ -108,11 +128,66 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	items, err := h.store.List(r.Context(), rg, limit)
+	offset, err := intParam(r, "offset", 0, 0, 1_000_000)
+	if err != nil {
+		return err
+	}
+	if err := h.archiveAllowed(rg); err != nil {
+		return err
+	}
+	q := r.URL.Query().Get("q")
+	if len(q) > 80 {
+		return httpx.BadRequest("q is too long")
+	}
+	items, err := h.store.Search(r.Context(), rg, q, limit, offset)
 	if err != nil {
 		return err
 	}
 	return httpx.JSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+// RecordCopy is POST /sales/{id}/copies: someone opened or reprinted a
+// receipt. Kept for auditing.
+func (h *Handler) RecordCopy(w http.ResponseWriter, r *http.Request) error {
+	p, err := principal(r)
+	if err != nil {
+		return err
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		return httpx.BadRequest("invalid id")
+	}
+	var in struct {
+		Reason string `json:"reason"`
+	}
+	if err := httpx.Decode(r, &in); err != nil {
+		return err
+	}
+	in.Reason = strings.TrimSpace(in.Reason)
+	if len(in.Reason) > 200 {
+		return httpx.BadRequest("reason is too long")
+	}
+	if err := h.store.RecordCopy(r.Context(), id, p.UserID, in.Reason); err != nil {
+		return err
+	}
+	copies, err := h.store.Copies(r.Context(), id)
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusCreated, map[string]any{"items": copies})
+}
+
+// Copies is GET /sales/{id}/copies: who has opened copies of a receipt.
+func (h *Handler) Copies(w http.ResponseWriter, r *http.Request) error {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		return httpx.BadRequest("invalid id")
+	}
+	copies, err := h.store.Copies(r.Context(), id)
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, map[string]any{"items": copies})
 }
 
 func (h *Handler) Summary(w http.ResponseWriter, r *http.Request) error {

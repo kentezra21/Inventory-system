@@ -4,7 +4,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../data/sync.dart';
-import '../sale/receipt_view.dart';
 
 /// Sales summary for one day (this cashier's, or everyone's for managers).
 final daySummaryProvider = FutureProvider.autoDispose.family<SalesSummary, DayRange>(

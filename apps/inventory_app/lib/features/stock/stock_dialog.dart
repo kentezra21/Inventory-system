@@ -2,6 +2,8 @@ import 'package:core/core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../capture/capture_mode.dart';
+
 import 'stock_providers.dart';
 
 enum StockAction { receive, count, remove }
@@ -17,6 +19,8 @@ Future<bool> showStockDialog(
   required double onHand,
   StockAction initial = StockAction.receive,
 }) async {
+  // Stock can only be entered while a manager has stock capture on.
+  if (!await ensureCapture(context) || !context.mounted) return false;
   final changed = await showDialog<bool>(
     context: context,
     builder: (_) => _StockDialog(productId: productId, productName: productName, onHand: onHand, initial: initial),

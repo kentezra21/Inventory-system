@@ -37,6 +37,21 @@ Map<String, String> _scope({String? locationId, String? cashierId}) => {
   'cashier_id': ?cashierId,
 };
 
+/// One time someone opened or reprinted a receipt.
+class ReceiptCopy {
+  const ReceiptCopy({required this.userName, required this.reason, required this.createdAt});
+
+  factory ReceiptCopy.fromJson(Map<String, dynamic> j) => ReceiptCopy(
+    userName: j['user_name'] as String,
+    reason: j['reason'] as String? ?? '',
+    createdAt: DateTime.parse(j['created_at'] as String).toLocal(),
+  );
+
+  final String userName;
+  final String reason;
+  final DateTime createdAt;
+}
+
 class SalesApi {
   const SalesApi(this._dio);
 
@@ -65,6 +80,39 @@ class SalesApi {
     );
     return (res.data!['items'] as List).map((e) => Sale.fromJson(e as Map<String, dynamic>)).toList();
   });
+
+  /// Receipts newest first, matching [q] against the receipt number, the
+  /// customer's phone or name and the cashier. Older than two days needs the
+  /// plan's receipt archive.
+  Future<List<Sale>> search(DayRange range, {String q = '', int limit = 50, int offset = 0, String? cashierId}) =>
+      _call(() async {
+        final res = await _dio.get<Map<String, dynamic>>(
+          '/sales',
+          queryParameters: {
+            ...range.toQuery(),
+            ..._scope(cashierId: cashierId),
+            if (q.isNotEmpty) 'q': q,
+            'limit': limit,
+            'offset': offset,
+          },
+        );
+        return (res.data!['items'] as List).map((e) => Sale.fromJson(e as Map<String, dynamic>)).toList();
+      });
+
+  /// Logs that a copy of a receipt was opened or reprinted, for auditing.
+  Future<List<ReceiptCopy>> recordCopy(String saleId, {String reason = ''}) => _call(() async {
+    final res = await _dio.post<Map<String, dynamic>>('/sales/$saleId/copies', data: {'reason': reason});
+    return _copies(res.data!);
+  });
+
+  /// Who opened copies of a receipt (managers, Pro).
+  Future<List<ReceiptCopy>> copies(String saleId) => _call(() async {
+    final res = await _dio.get<Map<String, dynamic>>('/sales/$saleId/copies');
+    return _copies(res.data!);
+  });
+
+  List<ReceiptCopy> _copies(Map<String, dynamic> j) =>
+      (j['items'] as List).map((e) => ReceiptCopy.fromJson(e as Map<String, dynamic>)).toList();
 
   /// Cashiers get their own totals; managers get everyone's, with cost.
   Future<SalesSummary> summary(DayRange range, {String? locationId, String? cashierId}) => _call(() async {

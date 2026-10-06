@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'features/dashboard/dashboard_page.dart';
+import 'features/insights/insights_page.dart';
 import 'features/products/product_detail_page.dart';
 import 'features/products/product_form_page.dart';
 import 'features/products/products_page.dart';
@@ -29,7 +30,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       final session = value.value;
       if (session == null) return loc == '/login' ? null : '/login';
       if (loc == '/login' || loc == '/splash') return homeFor(session.user.role);
-      if (loc == '/dashboard' && !session.user.role.canViewDashboard) return '/scan';
+      if ((loc == '/dashboard' || loc == '/insights') && !session.user.role.canViewDashboard) return '/scan';
       return null;
     },
     routes: [
@@ -87,6 +88,10 @@ final routerProvider = Provider<GoRouter>((ref) {
             },
           ),
           GoRoute(path: '/stock/activity', builder: (_, _) => const ActivityPage()),
+          GoRoute(
+            path: '/insights',
+            builder: (_, _) => const SubscriptionGate(what: 'Insights', child: InsightsPage()),
+          ),
           GoRoute(path: '/scan', builder: (_, _) => const ScanPage()),
         ],
       ),
