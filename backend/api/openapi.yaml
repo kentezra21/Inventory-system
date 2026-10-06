@@ -79,6 +79,104 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/User" }
 
+  /api/v1/license:
+    get:
+      summary: The shop's plan and billing, and whether this device may scan
+      tags: [license]
+      description: |
+        The entitlement signed by the developer's control plane, evaluated on the shop's clock. `billing` is `active`,
+        `grace` (overdue, still working), `locked` or `suspended`. Send the app install's id as `X-Device-Id`.
+        A shop without a control plane reports plan `unmanaged` with everything on.
+      parameters:
+        - { name: X-Device-Id, in: header, schema: { type: string } }
+      responses:
+        "200":
+          description: License
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  license:
+                    type: object
+                    properties:
+                      plan: { type: string, enum: [basic, pro, unmanaged] }
+                      features: { type: object, additionalProperties: { type: boolean } }
+                      max_capture_devices: { type: integer, description: "0 means no limit" }
+                      paid_until: { type: string, format: date, nullable: true }
+                      grace_days: { type: integer }
+                      suspended: { type: boolean }
+                      support: { type: string }
+                      billing: { type: string, enum: [active, grace, locked, suspended] }
+                      days_left: { type: integer, nullable: true }
+                      locks_on: { type: string, format: date, nullable: true }
+                      locked: { type: boolean }
+                      managed: { type: boolean }
+                      verified: { type: boolean }
+                  catalog: { type: array, items: { type: object, properties: { key: { type: string }, label: { type: string }, about: { type: string } } } }
+                  device: { type: object, properties: { id: { type: string }, capture: { type: boolean } } }
+                  devices: { type: object, properties: { used: { type: integer }, max: { type: integer } } }
+
+  /api/v1/devices:
+    get:
+      summary: Devices allowed to scan and enter stock (owner, admin, manager)
+      tags: [license]
+      responses:
+        "200": { description: Devices and the plan's limit, content: { application/json: { schema: { $ref: "#/components/schemas/Devices" } } } }
+    post:
+      summary: Register the calling device (X-Device-Id) for scanning (owner, admin, manager)
+      tags: [license]
+      parameters:
+        - { name: X-Device-Id, in: header, required: true, schema: { type: string, minLength: 8, maxLength: 64 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [name], properties: { name: { type: string }, platform: { type: string } } }
+      responses:
+        "200": { description: Devices after registering, content: { application/json: { schema: { $ref: "#/components/schemas/Devices" } } } }
+        "409": { description: "The plan's device limit is reached (`device_limit`)" }
+
+  /api/v1/devices/{id}:
+    delete:
+      summary: Remove a scanning device, freeing its slot (owner, admin, manager)
+      tags: [license]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Removed }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /api/v1/telemetry:
+    post:
+      summary: App usage ping and error reports, forwarded to the developer console
+      tags: [telemetry]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [app]
+              properties:
+                app: { type: string, enum: [pos, inventory] }
+                ping: { type: boolean, description: "The app is open; counts the user as active" }
+                events:
+                  type: array
+                  maxItems: 200
+                  items:
+                    type: object
+                    properties:
+                      kind: { type: string, enum: [network_error, exception] }
+                      message: { type: string, maxLength: 500 }
+                      count: { type: integer, minimum: 1 }
+                      platform: { type: string }
+                      app_version: { type: string }
+                      first_at: { type: string, format: date-time }
+                      last_at: { type: string, format: date-time }
+      responses:
+        "202": { description: Accepted }
+
   /api/v1/products:
     get:
       summary: List or search products
@@ -299,6 +397,7 @@ paths:
         "201": { description: Recorded, content: { application/json: { schema: { $ref: "#/components/schemas/Sale" } } } }
         "200": { description: Already recorded (retry), content: { application/json: { schema: { $ref: "#/components/schemas/Sale" } } } }
         "400": { $ref: "#/components/responses/Error" }
+        "402": { description: "The subscription is locked (`subscription_locked`)" }
         "403": { $ref: "#/components/responses/Error" }
     get:
       summary: List sales, newest first (cashiers see only their own)
@@ -677,6 +776,20 @@ components:
       description: Only sales rung up at this location
 
   schemas:
+    Devices:
+      type: object
+      properties:
+        max: { type: integer, description: "0 means no limit" }
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              name: { type: string }
+              platform: { type: string }
+              created_at: { type: string, format: date-time }
+              last_seen_at: { type: string, format: date-time }
     Breakdown:
       type: object
       properties:

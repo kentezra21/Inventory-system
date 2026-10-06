@@ -19,7 +19,16 @@ class BarcodeInput extends StatefulWidget {
     this.hintText = 'Scan or type a barcode',
     this.padding = const EdgeInsets.all(12),
     this.onText,
+    this.scanning = true,
+    this.onScanLocked,
   });
+
+  /// False when this device isn't allowed to scan (see the shop's plan):
+  /// the hardware scanner listener and camera are off, typing still works.
+  final bool scanning;
+
+  /// Called when someone reaches for the locked scanner.
+  final VoidCallback? onScanLocked;
 
   final ValueChanged<String> onBarcode;
   final Widget? child;
@@ -64,7 +73,7 @@ class _BarcodeInputState extends State<BarcodeInput> {
   @override
   Widget build(BuildContext context) {
     return KeyboardWedgeListener(
-      enabled: widget.enabled,
+      enabled: widget.enabled && widget.scanning,
       onBarcode: widget.onBarcode,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -81,9 +90,15 @@ class _BarcodeInputState extends State<BarcodeInput> {
                 _focus.requestFocus(); // keep focus for the next scan
               },
               decoration: InputDecoration(
-                hintText: widget.hintText,
+                hintText: widget.scanning ? widget.hintText : 'Type a barcode or name',
                 prefixIcon: const Icon(Icons.qr_code_scanner),
-                suffixIcon: cameraScanSupported
+                suffixIcon: !widget.scanning
+                    ? IconButton(
+                        tooltip: 'Scanning isn’t set up on this device',
+                        icon: const Icon(Icons.lock_outline_rounded),
+                        onPressed: widget.onScanLocked,
+                      )
+                    : cameraScanSupported
                     ? IconButton(
                         tooltip: 'Scan with camera',
                         icon: const Icon(Icons.photo_camera_outlined),

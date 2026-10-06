@@ -279,6 +279,14 @@ class _UserMenu extends StatelessWidget {
             ],
           ),
         ),
+        if (user.role.canViewDashboard)
+          PopupMenuItem(
+            onTap: () =>
+                Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const ScanningDevicesPage())),
+            child: const Row(
+              children: [Icon(Icons.qr_code_scanner, size: 18), SizedBox(width: 12), Text('Scanning devices')],
+            ),
+          ),
         const PopupMenuDivider(),
         PopupMenuItem(
           onTap: onLogout,

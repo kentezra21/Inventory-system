@@ -26,6 +26,11 @@ type Config struct {
 	// plane. Both empty means no heartbeats are sent.
 	ControlURL   string
 	ControlToken string
+	// ControlPublicKey verifies the plan the control plane sends (base64, as
+	// the console shows it). Required with CONTROL_URL.
+	ControlPublicKey string
+	// Location is the shop's time zone: billing days are counted in it.
+	Location *time.Location
 }
 
 func Load() (Config, error) {
@@ -40,6 +45,7 @@ func Load() (Config, error) {
 		Version:           getenv("APP_VERSION", "dev"),
 		ControlURL:        strings.TrimRight(os.Getenv("CONTROL_URL"), "/"),
 		ControlToken:      os.Getenv("CONTROL_TOKEN"),
+		ControlPublicKey:  strings.TrimSpace(os.Getenv("CONTROL_PUBLIC_KEY")),
 	}
 
 	var err error
@@ -55,6 +61,12 @@ func Load() (Config, error) {
 	}
 	if (cfg.ControlURL == "") != (cfg.ControlToken == "") {
 		return cfg, errors.New("set both CONTROL_URL and CONTROL_TOKEN, or neither")
+	}
+	if cfg.ControlURL != "" && cfg.ControlPublicKey == "" {
+		return cfg, errors.New("CONTROL_PUBLIC_KEY is required with CONTROL_URL: copy it from the console")
+	}
+	if cfg.Location, err = time.LoadLocation(getenv("SHOP_TIMEZONE", "Africa/Nairobi")); err != nil {
+		return cfg, fmt.Errorf("SHOP_TIMEZONE: %w", err)
 	}
 	if len(cfg.JWTSecret) < 32 {
 		return cfg, errors.New("JWT_SECRET must be at least 32 characters")

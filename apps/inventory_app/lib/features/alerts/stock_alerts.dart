@@ -142,7 +142,10 @@ class _StockAlertListenerState extends ConsumerState<StockAlertListener> {
       AlreadyLow() => 0,
       NewlyLow(:final level) => level.productId.hashCode & 0x7fffffff,
     };
-    ref.read(systemNotifierProvider).show(id, title, body);
+    // Phone notifications are a Pro feature; Basic sees the snackbar only.
+    if (ref.read(licenseInfoProvider).has(Feature.lowStockPush)) {
+      ref.read(systemNotifierProvider).show(id, title, body);
+    }
 
     final scheme = Theme.of(context).colorScheme;
     ScaffoldMessenger.of(context).showSnackBar(

@@ -13,6 +13,7 @@ import '../ui/cards.dart';
 import '../ui/format.dart';
 import '../ui/motion.dart';
 import 'overview_page.dart' show inventoryColour, posColour;
+import 'plan_card.dart';
 import 'shell.dart';
 import 'shops_page.dart' show TokenReveal;
 
@@ -40,6 +41,8 @@ class ShopDetailPage extends ConsumerWidget {
               ),
             ),
             FadeSlideIn(child: _Header(d)),
+            const SizedBox(height: 16),
+            FadeSlideIn(index: 1, child: PlanCard(detail: d)),
             const SizedBox(height: 16),
             TileGrid(
               children: [

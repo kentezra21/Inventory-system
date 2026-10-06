@@ -145,6 +145,27 @@ class ConsoleApi {
     return res.data!['token'] as String;
   });
 
+  Future<PlanCatalog> plans() => _call(() async {
+    final res = await _dio.get<Map<String, dynamic>>('/plans');
+    return PlanCatalog.fromJson(res.data!);
+  });
+
+  /// Replaces a shop's plan, switches and billing; the shop picks it up
+  /// within a minute.
+  Future<Installation> setSubscription(String id, Subscription sub) => _call(() async {
+    final res = await _dio.put<Map<String, dynamic>>('/installations/$id/subscription', data: sub.toJson());
+    return Installation.fromJson(res.data!);
+  });
+
+  /// Extends the paid period by [months] and lifts a suspension.
+  Future<DateTime> recordPayment(String id, int months, String note) => _call(() async {
+    final res = await _dio.post<Map<String, dynamic>>(
+      '/installations/$id/payments',
+      data: {'months': months, 'note': note},
+    );
+    return DateTime.parse(res.data!['paid_until'] as String);
+  });
+
   Future<List<ErrorGroup>> errors({String? kind, String? app, int days = 7}) => _call(() async {
     final res = await _dio.get<Map<String, dynamic>>(
       '/errors',

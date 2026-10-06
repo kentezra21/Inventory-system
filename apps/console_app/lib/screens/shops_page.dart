@@ -10,6 +10,7 @@ import '../providers.dart';
 import '../ui/cards.dart';
 import '../ui/format.dart';
 import '../ui/motion.dart';
+import 'plan_card.dart';
 import 'shell.dart';
 
 class ShopsPage extends ConsumerStatefulWidget {
@@ -113,9 +114,22 @@ class _ShopCard extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(shop.name, style: theme.textTheme.titleMedium, overflow: TextOverflow.ellipsis),
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                shop.name,
+                                style: theme.textTheme.titleMedium,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            PlanPill(shop.subscription.plan),
+                          ],
+                        ),
                         const SizedBox(height: 2),
                         ShopStatusLine(shop),
+                        if (shop.license.billing != 'active') ...[const SizedBox(height: 4), BillingPill(shop)],
                       ],
                     ),
                   ),
@@ -262,21 +276,22 @@ class _AddShopDialogState extends ConsumerState<_AddShopDialog> {
 }
 
 /// Shows a token with a copy button and where it goes. It is shown once.
-class TokenReveal extends StatelessWidget {
+class TokenReveal extends ConsumerWidget {
   const TokenReveal({super.key, required this.token});
 
   final String token;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
-    final env = 'CONTROL_URL=https://<your-console-server>\nCONTROL_TOKEN=$token';
+    final key = ref.watch(plansProvider).value?.publicKey ?? '…';
+    final env = 'CONTROL_URL=https://<your-console-server>\nCONTROL_TOKEN=$token\nCONTROL_PUBLIC_KEY=$key';
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          'Put these two lines in the shop server’s .env file and restart it. '
+          'Put these lines in the shop server’s .env file and restart it. '
           'Copy the token now: it won’t be shown again.',
           style: theme.textTheme.bodyMedium,
         ),
@@ -304,7 +319,7 @@ class TokenReveal extends StatelessWidget {
             const SizedBox(width: 8),
             TextButton(
               onPressed: () => Clipboard.setData(ClipboardData(text: env)),
-              child: const Text('Copy both lines'),
+              child: const Text('Copy all lines'),
             ),
           ],
         ),

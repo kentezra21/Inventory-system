@@ -18,6 +18,8 @@ The full contract is [`backend/api/openapi.yaml`](../../backend/api/openapi.yaml
 | `POST /api/v1/auth/login` | public | Email + password → tokens |
 | `POST /api/v1/auth/refresh` | public | Rotate refresh token → new tokens |
 | `GET /api/v1/me` | any | Current user |
+| `GET /api/v1/license` | any | The shop's plan and billing, and whether this device may scan ([plans.md](../plans.md)) |
+| `GET/POST /api/v1/devices`, `DELETE /api/v1/devices/{id}` | owner, admin, manager | Devices allowed to scan and enter stock |
 | `POST /api/v1/telemetry` | any | App usage ping and error reports, forwarded to the developer console ([console.md](../console.md)) |
 | `GET /api/v1/products?q=&limit=&offset=` | any | List/search (name contains, exact SKU, exact barcode) |
 | `GET /api/v1/products/by-barcode/{code}` | any | **Resolve a scan** (404 if unknown) |

@@ -87,6 +87,8 @@ class _ScanPageState extends ConsumerState<ScanPage> {
         constraints: BoxConstraints(maxWidth: 720 + 2 * gutter),
         child: BarcodeInput(
           onBarcode: _lookup,
+          scanning: ref.watch(canScanProvider),
+          onScanLocked: () => showScanLocked(context, ref),
           padding: EdgeInsets.fromLTRB(gutter, gutter, gutter, 0),
           hintText: 'Scan, or type a barcode and press Enter',
           child: PageBody(

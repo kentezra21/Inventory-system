@@ -20,6 +20,8 @@ export 'src/barcode/keyboard_wedge_listener.dart';
 export 'src/config.dart';
 export 'src/demo/demo_backend.dart';
 export 'src/demo/demo_banner.dart';
+export 'src/license/license.dart';
+export 'src/license/license_ui.dart';
 export 'src/models/auth_session.dart';
 export 'src/models/product.dart';
 export 'src/models/report.dart';

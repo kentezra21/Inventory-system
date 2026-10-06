@@ -101,9 +101,44 @@ void main() {
     await settle(tester);
     expect(find.text('Connect Ruiru Supermarket'), findsOneWidget);
     expect(find.textContaining('CONTROL_TOKEN=dkf_demo1_'), findsOneWidget);
+    expect(find.textContaining('CONTROL_PUBLIC_KEY=ZGVtby'), findsOneWidget);
     await tester.tap(find.text('Done'));
     await settle(tester);
     expect(find.text('Ruiru Supermarket'), findsOneWidget);
+  });
+
+  testWidgets('plans and billing: record a payment, upgrade, switch a feature', (tester) async {
+    final c = await pumpConsole(tester, const Size(1440, 1400));
+    await signIn(tester);
+    expect(find.text('Pro shops'), findsOneWidget);
+
+    // Nyali Pharmacy is on Basic and three days overdue.
+    await go(tester, c, '/shops/demo-shop-4');
+    expect(find.text('Plan & billing'), findsOneWidget);
+    expect(find.textContaining('Overdue · locks'), findsOneWidget);
+
+    await tester.tap(find.text('Record payment'));
+    await settle(tester);
+    await tester.enterText(find.widgetWithText(TextField, 'Note (optional)'), 'M-Pesa QX12');
+    await tester.tap(find.text('Record'));
+    await settle(tester);
+    expect(find.textContaining('Overdue'), findsNothing);
+    expect(find.textContaining('M-Pesa QX12'), findsOneWidget);
+
+    // Upgrade to Pro, but keep receipts archive off for this shop.
+    await tester.tap(find.text('Pro').first);
+    await settle(tester);
+    await tester.tap(find.widgetWithText(SwitchListTile, 'Receipt archive'));
+    await settle(tester);
+    expect(find.textContaining('Custom for this shop'), findsOneWidget);
+    await tester.tap(find.text('Save changes'));
+    await settle(tester);
+    expect(find.text('Saved. The shop picks it up within a minute.'), findsOneWidget);
+    expect(find.text('Save changes'), findsNothing);
+
+    await go(tester, c, '/shops');
+    final card = find.ancestor(of: find.text('Nyali Pharmacy'), matching: find.byType(Card));
+    expect(find.descendant(of: card, matching: find.text('Pro')), findsOneWidget);
   });
 
   testWidgets('errors filter by kind; a test alert can be sent', (tester) async {

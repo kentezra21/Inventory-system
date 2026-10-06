@@ -11,6 +11,7 @@ import '../api/sales_api.dart';
 import '../api/sync_api.dart';
 import '../config.dart';
 import '../demo/demo_backend.dart';
+import '../license/license.dart';
 import '../models/auth_session.dart';
 import '../telemetry/telemetry.dart';
 import 'session_store.dart';
@@ -31,16 +32,24 @@ final sessionStoreProvider = Provider<SessionStore>((ref) {
 
 final Provider<ApiClient> apiClientProvider = Provider<ApiClient>((ref) {
   final ApiClient client;
+  final device = ref.watch(deviceIdentityProvider);
   if (ApiConfig.demoMode) {
-    final demo = DemoBackend();
+    const plan = String.fromEnvironment('DEMO_PLAN');
+    const billing = String.fromEnvironment('DEMO_BILLING', defaultValue: 'active');
+    final demo = DemoBackend(plan: plan.isEmpty ? null : plan, billing: billing);
     client = ApiClient(
       baseUrl: 'http://demo',
       sessions: ref.watch(sessionStoreProvider),
       dio: Dio()..httpClientAdapter = demo,
       plainDio: Dio()..httpClientAdapter = demo,
+      deviceId: () => device.id,
     );
   } else {
-    client = ApiClient(baseUrl: ref.watch(apiBaseUrlProvider), sessions: ref.watch(sessionStoreProvider));
+    client = ApiClient(
+      baseUrl: ref.watch(apiBaseUrlProvider),
+      sessions: ref.watch(sessionStoreProvider),
+      deviceId: () => device.id,
+    );
   }
   // Failed requests are reported to the developer console (when enabled).
   final telemetry = ref.watch(telemetryProvider);

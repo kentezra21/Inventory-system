@@ -40,6 +40,8 @@ services:
       # the installation in the Dukaflow Console to get its token.
       CONTROL_URL: ${CONTROL_URL:-}
       CONTROL_TOKEN: ${CONTROL_TOKEN:-}
+      CONTROL_PUBLIC_KEY: ${CONTROL_PUBLIC_KEY:-}
+      SHOP_TIMEZONE: ${SHOP_TIMEZONE:-Africa/Nairobi}
     ports:
       - "${API_PORT:-8080}:8080"
 
@@ -61,6 +63,8 @@ services:
       CONTROL_NTFY_URL: ${CONTROL_NTFY_URL:-}
       CONTROL_NTFY_TOKEN: ${CONTROL_NTFY_TOKEN:-}
       CONTROL_DOWN_AFTER: ${CONTROL_DOWN_AFTER:-3m}
+      CONTROL_SUPPORT_CONTACT: ${CONTROL_SUPPORT_CONTACT:-Contact your Dukaflow provider}
+      CONTROL_TIMEZONE: ${CONTROL_TIMEZONE:-Africa/Nairobi}
       CORS_ORIGINS: ${CORS_ORIGINS:-*}
     ports:
       - "${CONTROL_PORT:-8090}:8090"

@@ -108,8 +108,11 @@ the entrypoint `/control`, put it behind HTTPS (Caddy or similar), and set:
 | `GET /control/v1/incidents`, `GET /control/v1/errors` | developer | outage and error lists with filters |
 | `GET /control/v1/alerts`, `POST /control/v1/alerts/test` | developer | alert channel and test |
 
-## Next
+## Plans and billing
 
-Plans and licensing (Basic and Pro, feature switches per client, device limits, a due date with 7 days' grace before
-the POS and manager dashboard lock) build on this: the control plane will return each shop's signed entitlements in
-the heartbeat reply, and the shop API keeps the last copy so it works offline.
+Each shop's page has a **Plan & billing** card: Basic or Pro, per-shop feature switches, the scanning-device limit, the
+paid-until date and grace period, **Suspend now**, and **Record payment**. The heartbeat reply carries the shop's
+signed entitlement, so changes reach the shop within a minute. See [plans.md](plans.md).
+
+When connecting a shop, its server needs `CONTROL_PUBLIC_KEY` as well as the URL and token; the console shows all
+three lines.

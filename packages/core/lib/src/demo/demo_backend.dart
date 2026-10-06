@@ -20,7 +20,12 @@ import 'package:dio/dio.dart';
 /// the demo are announced, and while a dashboard is connected a simulated
 /// walk-in customer buys something every [walkInEvery].
 class DemoBackend implements HttpClientAdapter {
-  DemoBackend({this.latency = const Duration(milliseconds: 250), this.walkInEvery = const Duration(seconds: 20)}) {
+  DemoBackend({
+    this.latency = const Duration(milliseconds: 250),
+    this.walkInEvery = const Duration(seconds: 20),
+    this.plan,
+    this.billing = 'active',
+  }) {
     for (final p in _seed) {
       final product = _create(p);
       final opening = (p['opening'] as num).toDouble();
@@ -32,6 +37,16 @@ class DemoBackend implements HttpClientAdapter {
 
   final Duration latency;
   final Duration walkInEvery;
+
+  /// `basic` or `pro` to act as a shop on that plan; null for an unmanaged
+  /// shop with everything on.
+  String? plan;
+
+  /// `active`, `grace`, `locked` or `suspended`.
+  String billing;
+
+  /// Devices set up for scanning: device id → name.
+  final captureDevices = <String, String>{};
   final _products = <String, Map<String, dynamic>>{};
   final _barcodes = <String, String>{}; // barcode → product id
   final _movements = <Map<String, dynamic>>[]; // oldest first
@@ -77,6 +92,41 @@ class DemoBackend implements HttpClientAdapter {
     if (role == null) return _error(401, 'unauthorized', 'missing or invalid token');
 
     if (method == 'GET' && path == '/me') return _json(200, _user(role));
+    if (method == 'GET' && path == '/license') return _json(200, _license(options.headers['X-Device-Id']?.toString()));
+    if (path == '/devices' || path.startsWith('/devices/')) {
+      if (role != 'owner' && role != 'admin' && role != 'manager') return _forbidden();
+      final device = options.headers['X-Device-Id']?.toString() ?? '';
+      if (method == 'POST') {
+        if (!captureDevices.containsKey(device) && _maxDevices > 0 && captureDevices.length >= _maxDevices) {
+          return _error(
+            409,
+            'device_limit',
+            'Basic allows 1 scanning device. Remove one first, or upgrade to add more.',
+          );
+        }
+        captureDevices[device] = body['name']?.toString() ?? 'Device';
+      } else if (method == 'DELETE') {
+        captureDevices.remove(path.substring('/devices/'.length));
+        return ResponseBody.fromString('', 204);
+      }
+      return _json(200, {
+        'max': _maxDevices,
+        'items': [
+          for (final MapEntry(:key, :value) in captureDevices.entries)
+            {
+              'id': key,
+              'name': value,
+              'platform': 'windows',
+              'created_at': '2026-10-01T08:00:00Z',
+              'last_seen_at': DateTime.now().toUtc().toIso8601String(),
+            },
+        ],
+      });
+    }
+    final locked = billing == 'locked' || billing == 'suspended';
+    if (locked && ((method == 'POST' && path == '/sales') || segments.firstOrNull == 'reports')) {
+      return _error(402, 'subscription_locked', "This shop's Dukaflow subscription has expired. Call 0712 345 678.");
+    }
     if (method == 'POST' && path == '/telemetry') {
       telemetryReports.add(body);
       return _json(202, {'accepted': ((body['events'] as List?) ?? const []).length});
@@ -866,6 +916,67 @@ class DemoBackend implements HttpClientAdapter {
           {'id': key, 'name': value.$1, 'total_cents': value.$2, 'sale_count': value.$3, 'item_count': value.$4},
       ],
     });
+  }
+
+  int get _maxDevices => switch (plan) {
+    'basic' => 1,
+    'pro' => 4,
+    _ => 0,
+  };
+
+  Map<String, dynamic> _license(String? device) {
+    final managed = plan != null;
+    final pro = plan != 'basic';
+    final today = DateTime.now();
+    String day(DateTime d) => d.toIso8601String().substring(0, 10);
+    final paid = switch (billing) {
+      'grace' => today.subtract(const Duration(days: 3)),
+      'locked' => today.subtract(const Duration(days: 20)),
+      _ => today.add(const Duration(days: 18)),
+    };
+    final lockDay = paid.add(const Duration(days: 8));
+    return {
+      'license': {
+        'v': 1,
+        'plan': plan ?? 'unmanaged',
+        'shop_name': 'Demo Shop',
+        'features': {
+          for (final f in [
+            'charts',
+            'low_stock_push',
+            'staff_performance',
+            'product_insights',
+            'expiry_tracking',
+            'receipt_archive',
+          ])
+            f: pro,
+        },
+        'max_capture_devices': _maxDevices,
+        'paid_until': managed ? day(paid) : null,
+        'grace_days': 7,
+        'suspended': billing == 'suspended',
+        'support': 'Call or WhatsApp 0712 345 678',
+        'billing': billing,
+        'days_left': switch (billing) {
+          'grace' => lockDay.difference(today).inDays,
+          'locked' || 'suspended' => 0,
+          _ => paid.difference(today).inDays,
+        },
+        'locks_on': managed ? day(lockDay) : null,
+        'locked': billing == 'locked' || billing == 'suspended',
+        'managed': managed,
+      },
+      'catalog': [
+        {'key': 'charts', 'label': 'Dashboard charts'},
+        {'key': 'low_stock_push', 'label': 'Low-stock phone alerts'},
+        {'key': 'staff_performance', 'label': 'Staff & customer performance'},
+        {'key': 'product_insights', 'label': 'Product insights'},
+        {'key': 'expiry_tracking', 'label': 'Expiry tracking'},
+        {'key': 'receipt_archive', 'label': 'Receipt archive'},
+      ],
+      'device': {'id': device, 'capture': _maxDevices == 0 || captureDevices.containsKey(device)},
+      'devices': {'used': captureDevices.length, 'max': _maxDevices},
+    };
   }
 
   ResponseBody _top(Iterable<Map<String, dynamic>> sales, int limit) {

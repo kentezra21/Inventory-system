@@ -219,6 +219,8 @@ class _ReceivePageState extends ConsumerState<ReceivePage> {
             child: BarcodeInput(
               onBarcode: _onBarcode,
               enabled: !_busy,
+              scanning: ref.watch(canScanProvider),
+              onScanLocked: () => showScanLocked(context, ref),
               padding: EdgeInsets.fromLTRB(gutter, gutter, gutter, 0),
               hintText: 'Scan items as you unpack them',
               child: PageBody(

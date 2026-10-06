@@ -16,6 +16,7 @@ import (
 	"github.com/kentezra21/inventory-system/backend/internal/auth"
 	"github.com/kentezra21/inventory-system/backend/internal/db"
 	"github.com/kentezra21/inventory-system/backend/internal/httpx"
+	"github.com/kentezra21/inventory-system/backend/internal/license"
 )
 
 func testPool(t *testing.T) *pgxpool.Pool {
@@ -103,9 +104,11 @@ func TestReportsReachTheControlPlaneOnce(t *testing.T) {
 		var hb Heartbeat
 		_ = json.NewDecoder(r.Body).Decode(&hb)
 		got = append(got, hb)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "entitlement": license.Signed{Payload: "p", Signature: "s"}})
 	}))
 	defer srv.Close()
-	rep := NewReporter(srv.URL, "dkf_test", "9.9.9", pool, store)
+	lic := &fakeLicensing{}
+	rep := NewReporter(srv.URL, "dkf_test", "9.9.9", pool, store, lic)
 
 	if err := rep.Send(ctx); err == nil {
 		t.Fatal("expected the first send to fail")
@@ -120,6 +123,9 @@ func TestReportsReachTheControlPlaneOnce(t *testing.T) {
 		t.Fatalf("events should go once, after the failed attempt: %+v", got)
 	}
 	first := got[0]
+	if lic.saved != 2 || first.Devices != 2 || first.License != "grace" {
+		t.Fatalf("entitlements should be handed to the license manager: saved %d, %+v", lic.saved, first)
+	}
 	if !first.DBOK || first.Version != "9.9.9" || first.Usage.ActivePOS < 1 {
 		t.Fatalf("heartbeat: %+v", first)
 	}
@@ -131,3 +137,13 @@ func TestReportsReachTheControlPlaneOnce(t *testing.T) {
 		t.Fatalf("network event should be trimmed and clamped: %+v", n)
 	}
 }
+
+// fakeLicensing counts the entitlements the reporter passes on.
+type fakeLicensing struct{ saved int }
+
+func (f *fakeLicensing) State() license.State {
+	return license.State{Billing: license.BillingGrace}
+}
+func (f *fakeLicensing) Save(context.Context, license.Signed) error { f.saved++; return nil }
+func (f *fakeLicensing) DeviceCount(context.Context) (int, error)   { return 2, nil }
+func (f *fakeLicensing) Persist(context.Context)                    {}

@@ -15,6 +15,7 @@ import (
 	"github.com/kentezra21/inventory-system/backend/api"
 	"github.com/kentezra21/inventory-system/backend/internal/auth"
 	"github.com/kentezra21/inventory-system/backend/internal/config"
+	"github.com/kentezra21/inventory-system/backend/internal/entitlement"
 	"github.com/kentezra21/inventory-system/backend/internal/events"
 	"github.com/kentezra21/inventory-system/backend/internal/httpx"
 	"github.com/kentezra21/inventory-system/backend/internal/inventory"
@@ -27,8 +28,8 @@ import (
 type h = httpx.HandlerFunc
 
 // New builds the API. It relays live events between replicas until ctx is
-// cancelled.
-func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool) http.Handler {
+// cancelled. lic is the shop's entitlement (see package entitlement).
+func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, lic *entitlement.Manager) http.Handler {
 	hub := events.NewHub()
 	bus := events.NewBus(pool, hub)
 	go bus.Listen(ctx)
@@ -45,8 +46,10 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool) http.Handle
 	eventsH := events.NewHandler(hub)
 	telemetryStore := telemetry.NewStore(pool)
 	telemetryH := telemetry.NewHandler(telemetryStore)
+	licenseH := entitlement.NewHandler(lic)
+	unlocked := entitlement.RequireUnlocked(lic)
 	if cfg.ControlURL != "" {
-		go telemetry.NewReporter(cfg.ControlURL, cfg.ControlToken, cfg.Version, pool, telemetryStore).Run(ctx)
+		go telemetry.NewReporter(cfg.ControlURL, cfg.ControlToken, cfg.Version, pool, telemetryStore, lic).Run(ctx)
 	}
 
 	r := chi.NewRouter()
@@ -54,7 +57,7 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool) http.Handle
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins: cfg.CORSOrigins,
 		AllowedMethods: []string{"GET", "POST", "PATCH", "DELETE", "OPTIONS"},
-		AllowedHeaders: []string{"Authorization", "Content-Type"},
+		AllowedHeaders: []string{"Authorization", "Content-Type", entitlement.DeviceHeader},
 		MaxAge:         300,
 	}))
 
@@ -80,7 +83,7 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool) http.Handle
 		// in the URL, since EventSource can't send headers.
 		r.Group(func(r chi.Router) {
 			r.Use(auth.AuthenticateStream(tokens))
-			r.Use(auth.RequireRole(auth.RoleOwner, auth.RoleAdmin, auth.RoleManager))
+			r.Use(auth.RequireRole(auth.RoleOwner, auth.RoleAdmin, auth.RoleManager), unlocked)
 			r.Method(http.MethodGet, "/events/stream", h(eventsH.Stream))
 		})
 
@@ -89,6 +92,8 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool) http.Handle
 			r.Method(http.MethodGet, "/me", h(authH.Me))
 			// Usage pings and error reports from the apps.
 			r.Method(http.MethodPost, "/telemetry", h(telemetryH.Report))
+			// The shop's plan and billing, and whether this device may scan.
+			r.Method(http.MethodGet, "/license", h(licenseH.License))
 
 			// Every signed-in role can read the catalog and resolve barcodes.
 			r.Method(http.MethodGet, "/products", h(productH.List))
@@ -106,13 +111,15 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool) http.Handle
 				r.Method(http.MethodPatch, "/products/{id}", h(productH.Update))
 				r.Method(http.MethodPost, "/products/{id}/barcodes", h(productH.AddBarcode))
 				r.Method(http.MethodDelete, "/products/{id}/barcodes/{code}", h(productH.RemoveBarcode))
-				r.Method(http.MethodPost, "/inventory/movements", h(inventoryH.Record))
+				r.With(entitlement.RequireCaptureDevice(lic)).Method(http.MethodPost, "/inventory/movements", h(inventoryH.Record))
 			})
 
 			// Selling roles. Cashiers only ever see their own sales.
 			r.Group(func(r chi.Router) {
 				r.Use(auth.RequireRole(auth.RoleOwner, auth.RoleAdmin, auth.RoleManager, auth.RoleCashier))
-				r.Method(http.MethodPost, "/sales", h(salesH.Create))
+				// New sales stop when the subscription locks; offline sales made
+				// before still upload through /sync/sales.
+				r.With(unlocked).Method(http.MethodPost, "/sales", h(salesH.Create))
 				r.Method(http.MethodGet, "/sales", h(salesH.List))
 				r.Method(http.MethodGet, "/sales/summary", h(salesH.Summary))
 				r.Method(http.MethodGet, "/sales/{id}", h(salesH.Get))
@@ -125,6 +132,14 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool) http.Handle
 
 			r.Group(func(r chi.Router) {
 				r.Use(auth.RequireRole(auth.RoleOwner, auth.RoleAdmin, auth.RoleManager))
+				r.Method(http.MethodGet, "/devices", h(licenseH.Devices))
+				r.Method(http.MethodPost, "/devices", h(licenseH.Claim))
+				r.Method(http.MethodDelete, "/devices/{id}", h(licenseH.Release))
+			})
+
+			// The manager dashboard: locked when the subscription lapses.
+			r.Group(func(r chi.Router) {
+				r.Use(auth.RequireRole(auth.RoleOwner, auth.RoleAdmin, auth.RoleManager), unlocked)
 				r.Method(http.MethodGet, "/reports/daily", h(salesH.Daily))
 				r.Method(http.MethodGet, "/reports/hourly", h(salesH.Hourly))
 				r.Method(http.MethodGet, "/reports/by-cashier", h(salesH.ByCashier))

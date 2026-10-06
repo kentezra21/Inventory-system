@@ -20,6 +20,8 @@ final errorsProvider = FutureProvider.autoDispose.family<List<ErrorGroup>, Error
   (ref, q) => ref.watch(consoleApiProvider).errors(kind: q.kind, app: q.app, days: q.days),
 );
 
+final plansProvider = FutureProvider<PlanCatalog>((ref) => ref.watch(consoleApiProvider).plans());
+
 final alertChannelProvider = FutureProvider.autoDispose<String>((ref) => ref.watch(consoleApiProvider).alertChannel());
 
 /// When the figures were last fetched, for the "Updated … ago" label.

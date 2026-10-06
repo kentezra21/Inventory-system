@@ -14,6 +14,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	_ "time/tzdata" // the distroless image has no zoneinfo
 
 	"github.com/kentezra21/inventory-system/backend/controlmigrations"
 	"github.com/kentezra21/inventory-system/backend/internal/auth"
@@ -33,6 +34,8 @@ type config struct {
 	addr, databaseURL, jwtSecret string
 	devEmail, devPassword        string
 	ntfyURL, ntfyToken           string
+	support                      string
+	location                     *time.Location
 	downAfter                    time.Duration
 	cors                         []string
 }
@@ -46,6 +49,7 @@ func load() (config, error) {
 		devPassword: os.Getenv("CONTROL_DEV_PASSWORD"),
 		ntfyURL:     strings.TrimSpace(os.Getenv("CONTROL_NTFY_URL")),
 		ntfyToken:   os.Getenv("CONTROL_NTFY_TOKEN"),
+		support:     getenv("CONTROL_SUPPORT_CONTACT", "Contact your Dukaflow provider"),
 	}
 	for _, o := range strings.Split(getenv("CORS_ORIGINS", "*"), ",") {
 		if o = strings.TrimSpace(o); o != "" {
@@ -55,6 +59,9 @@ func load() (config, error) {
 	var err error
 	if c.downAfter, err = time.ParseDuration(getenv("CONTROL_DOWN_AFTER", "3m")); err != nil {
 		return c, fmt.Errorf("CONTROL_DOWN_AFTER: %w", err)
+	}
+	if c.location, err = time.LoadLocation(getenv("CONTROL_TIMEZONE", "Africa/Nairobi")); err != nil {
+		return c, fmt.Errorf("CONTROL_TIMEZONE: %w", err)
 	}
 	if c.downAfter < time.Minute {
 		return c, errors.New("CONTROL_DOWN_AFTER must be at least 1m: shops send a heartbeat every minute")
@@ -88,7 +95,12 @@ func run() error {
 	}
 	defer pool.Close()
 
-	store := control.NewStore(pool)
+	store := control.NewStore(pool).WithLocation(cfg.location)
+	key, err := store.SigningKey(ctx)
+	if err != nil {
+		return fmt.Errorf("signing key: %w", err)
+	}
+	slog.Info("entitlement signing key ready", "public_key", control.PublicKey(key))
 	if err := ensureDeveloper(ctx, store, cfg.devEmail, cfg.devPassword); err != nil {
 		return err
 	}
@@ -102,8 +114,9 @@ func run() error {
 	go control.NewMonitor(store, notifier, cfg.downAfter).Run(ctx)
 
 	srv := &http.Server{
-		Addr:              cfg.addr,
-		Handler:           control.NewServer(pool, store, control.NewTokens(cfg.jwtSecret, 12*time.Hour), notifier, cfg.cors),
+		Addr: cfg.addr,
+		Handler: control.NewServer(pool, store, control.NewTokens(cfg.jwtSecret, 12*time.Hour), notifier,
+			control.LicenseConfig{Key: key, Support: cfg.support, Location: cfg.location}, cfg.cors),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,

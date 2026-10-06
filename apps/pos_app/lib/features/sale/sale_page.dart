@@ -203,6 +203,8 @@ class _SalePageState extends ConsumerState<SalePage> {
               child: BarcodeInput(
                 onBarcode: _onBarcode,
                 onText: _searchByName,
+                scanning: ref.watch(canScanProvider),
+                onScanLocked: () => showScanLocked(context, ref),
                 padding: const EdgeInsets.fromLTRB(24, 24, 24, 12),
                 hintText: 'Scan a barcode, or type a name and press Enter',
                 child: ProductPicker(onPick: _add, search: _search, padding: const EdgeInsets.fromLTRB(24, 0, 24, 24)),
@@ -226,6 +228,8 @@ class _SalePageState extends ConsumerState<SalePage> {
       body: BarcodeInput(
         onBarcode: _onBarcode,
         onText: _searchByName,
+        scanning: ref.watch(canScanProvider),
+        onScanLocked: () => showScanLocked(context, ref),
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
         hintText: 'Scan, or type a name or barcode',
         child: _OrderPanel(lastAddedId: _lastAddedId, onCharge: _charge, onBrowse: _browse, compact: true),

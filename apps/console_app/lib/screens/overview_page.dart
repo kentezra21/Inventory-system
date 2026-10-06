@@ -70,6 +70,15 @@ class OverviewPage extends ConsumerWidget {
                 tone: StatusColors.up(context),
               ),
               KpiTile(
+                label: 'Pro shops',
+                value: o.pro,
+                icon: Icons.workspace_premium_outlined,
+                caption: o.locked + o.inGrace == 0
+                    ? '${o.basic} on Basic · all paid up'
+                    : '${o.basic} on Basic · ${o.inGrace} overdue · ${o.locked} locked',
+                tone: o.locked > 0 ? StatusColors.down(context) : (o.inGrace > 0 ? StatusColors.warn(context) : null),
+              ),
+              KpiTile(
                 label: 'Errors, 24 h',
                 value: o.networkErrors24h + o.crashes24h,
                 icon: Icons.bug_report_outlined,

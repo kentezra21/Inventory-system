@@ -34,4 +34,5 @@ Sign in with `SEED_OWNER_EMAIL` / `SEED_OWNER_PASSWORD` from `.env` (the console
 API reference: <http://localhost:8080/docs> (development only).
 
 See [docs/backend/setup.md](docs/backend/setup.md), [docs/frontend/setup.md](docs/frontend/setup.md),
-[docs/console.md](docs/console.md) and [docs/requirements.md](docs/requirements.md) for details.
+[docs/console.md](docs/console.md), [docs/plans.md](docs/plans.md) and [docs/requirements.md](docs/requirements.md)
+for details.

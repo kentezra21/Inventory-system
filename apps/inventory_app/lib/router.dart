@@ -64,7 +64,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       ShellRoute(
         builder: (context, state, child) => AppShell(location: state.matchedLocation, child: child),
         routes: [
-          GoRoute(path: '/dashboard', builder: (_, _) => const DashboardPage()),
+          GoRoute(
+            path: '/dashboard',
+            builder: (_, _) => const SubscriptionGate(what: 'The dashboard', child: DashboardPage()),
+          ),
           GoRoute(
             path: '/products',
             builder: (_, _) => const ProductsPage(),

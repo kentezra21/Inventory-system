@@ -19,12 +19,15 @@ void main() {
   late _Network network;
   late LocalDb db;
 
-  Future<ProviderContainer> pumpApp(WidgetTester tester, Size size) async {
+  late DemoBackend backend;
+
+  Future<ProviderContainer> pumpApp(WidgetTester tester, Size size, {String? plan, String billing = 'active'}) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
 
-    network = _Network(DemoBackend(latency: Duration.zero));
+    backend = DemoBackend(latency: Duration.zero, plan: plan, billing: billing);
+    network = _Network(backend);
     final demo = network;
     // Synchronous stream closing keeps drift from leaving timers behind.
     db = LocalDb(DatabaseConnection(NativeDatabase.memory(), closeStreamsSynchronously: true));
@@ -117,6 +120,16 @@ void main() {
       });
     }
   }
+
+  testWidgets('an expired subscription locks the till', (tester) async {
+    final c = await pumpApp(tester, const Size(1440, 900), plan: 'basic', billing: 'locked');
+    expect(find.text('Subscription expired'), findsOneWidget);
+    expect(find.textContaining('The till is locked'), findsOneWidget);
+    await tester.tap(find.text('Contact support'));
+    await tester.pumpAndSettle();
+    expect(find.text('Call or WhatsApp 0712 345 678'), findsOneWidget);
+    await done(tester, c);
+  });
 
   testWidgets('selling offline saves the sale and uploads it later', (tester) async {
     final c = await pumpApp(tester, const Size(1440, 900));

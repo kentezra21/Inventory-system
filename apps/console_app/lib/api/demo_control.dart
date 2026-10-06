@@ -23,6 +23,57 @@ class DemoControl implements HttpClientAdapter {
   int testAlerts = 0;
 
   String _iso(DateTime t) => t.toUtc().toIso8601String();
+  String _day(DateTime d) => '${d.year}-${'${d.month}'.padLeft(2, '0')}-${'${d.day}'.padLeft(2, '0')}';
+
+  final _payments = <String, List<Map<String, dynamic>>>{};
+
+  static const _catalog = [
+    {'key': 'charts', 'label': 'Dashboard charts', 'about': 'Sales, hourly and staff charts. Without it, tables.'},
+    {'key': 'low_stock_push', 'label': 'Low-stock phone alerts', 'about': 'Notifications on the manager’s phone.'},
+    {'key': 'staff_performance', 'label': 'Staff & customer performance', 'about': 'How each employee performs.'},
+    {'key': 'product_insights', 'label': 'Product insights', 'about': 'Fast and slow movers, time to sell out.'},
+    {'key': 'expiry_tracking', 'label': 'Expiry tracking', 'about': 'Expiry dates on stock.'},
+    {'key': 'receipt_archive', 'label': 'Receipt archive', 'about': 'Copies of receipts for auditing.'},
+  ];
+
+  /// Adds the evaluated license to a shop, the way the control plane does.
+  Map<String, dynamic> _withLicense(Map<String, dynamic> s) {
+    final sub = (s['subscription'] as Map).cast<String, dynamic>();
+    final pro = sub['plan'] == 'pro';
+    final overrides = (sub['overrides'] as Map).cast<String, bool>();
+    final paidRaw = sub['paid_until'] as String?;
+    var billing = 'active';
+    int? left;
+    String? locksOn;
+    if (sub['suspended'] == true) {
+      billing = 'suspended';
+    } else if (paidRaw != null) {
+      final paid = DateTime.parse(paidRaw);
+      final today = DateTime(_now.year, _now.month, _now.day);
+      final lock = paid.add(Duration(days: (sub['grace_days'] as int) + 1));
+      locksOn = _day(lock);
+      if (!today.isAfter(paid)) {
+        left = paid.difference(today).inDays;
+      } else if (today.isBefore(lock)) {
+        billing = 'grace';
+        left = lock.difference(today).inDays;
+      } else {
+        billing = 'locked';
+        left = 0;
+      }
+    }
+    return {
+      ...s,
+      'license': {
+        'plan': sub['plan'],
+        'features': {for (final f in _catalog) f['key']!: overrides[f['key']] ?? pro},
+        'max_capture_devices': sub['max_devices'] ?? (pro ? 4 : 1),
+        'billing': billing,
+        'days_left': left,
+        'locks_on': locksOn,
+      },
+    };
+  }
 
   void _seed() {
     final shops = [
@@ -36,10 +87,25 @@ class DemoControl implements HttpClientAdapter {
     for (final (i, (name, contact, status, pos, inv, uptime)) in shops.indexed) {
       final id = 'demo-shop-${i + 1}';
       final seen = status == 'pending' ? null : _now.subtract(Duration(seconds: status == 'down' ? 1260 : 25));
+      final plan = i.isEven ? 'pro' : 'basic';
+      final paid = switch (i) {
+        3 => _now.subtract(const Duration(days: 3)), // overdue, in grace
+        _ => _now.add(Duration(days: 5 + i * 4)),
+      };
       _shops.add({
         'id': id,
         'name': name,
         'contact': contact,
+        'subscription': {
+          'plan': plan,
+          'overrides': <String, bool>{},
+          'max_devices': null,
+          'paid_until': i == 5 ? null : _day(paid),
+          'grace_days': 7,
+          'suspended': false,
+          'note': '',
+        },
+        'devices_in_use': plan == 'pro' ? 3 : 1,
         'status': status,
         'status_since': _iso(status == 'down' ? seen! : _now.subtract(Duration(days: 3 + i))),
         'first_seen_at': status == 'pending' ? null : _iso(_now.subtract(const Duration(days: 60))),
@@ -194,6 +260,15 @@ class DemoControl implements HttpClientAdapter {
         'accounts_inventory': sum('users_inventory'),
         'sales_today': sum('sales_today'),
       },
+      'billing': {
+        'pro': _shops.where((s) => (s['subscription'] as Map)['plan'] == 'pro').length,
+        'basic': _shops.where((s) => (s['subscription'] as Map)['plan'] != 'pro').length,
+        'grace': _shops.map(_withLicense).where((s) => (s['license'] as Map)['billing'] == 'grace').length,
+        'locked': _shops
+            .map(_withLicense)
+            .where((s) => ['locked', 'suspended'].contains((s['license'] as Map)['billing']))
+            .length,
+      },
       'errors_24h': {
         'network': _errors.where((e) => e['kind'] == 'network_error').fold<int>(0, (a, e) => a + (e['count'] as int)),
         'exception': _errors.where((e) => e['kind'] == 'exception').fold<int>(0, (a, e) => a + (e['count'] as int)),
@@ -236,7 +311,7 @@ class DemoControl implements HttpClientAdapter {
       case ('GET', ['overview']):
         return _json(200, _overview());
       case ('GET', ['installations']):
-        return _json(200, {'items': _sortedShops()});
+        return _json(200, {'items': _sortedShops().map(_withLicense).toList()});
       case ('POST', ['installations']):
         final name = (body['name'] as String? ?? '').trim();
         if (name.isEmpty) return _err(400, 'name is required (up to 120 characters)');
@@ -246,6 +321,16 @@ class DemoControl implements HttpClientAdapter {
           'contact': body['contact'] ?? '',
           'status': 'pending',
           'status_since': _iso(DateTime.now()),
+          'subscription': {
+            'plan': 'basic',
+            'overrides': <String, bool>{},
+            'max_devices': null,
+            'paid_until': null,
+            'grace_days': 7,
+            'suspended': false,
+            'note': '',
+          },
+          'devices_in_use': 0,
           'version': '',
           'usage': {
             for (final k in [
@@ -264,12 +349,13 @@ class DemoControl implements HttpClientAdapter {
           'errors_24h': 0,
         };
         _shops.add(shop);
-        return _json(201, {'installation': shop, 'token': 'dkf_demo${++_tokens}_${'x' * 36}'});
+        return _json(201, {'installation': _withLicense(shop), 'token': 'dkf_demo${++_tokens}_${'x' * 36}'});
       case ('GET', ['installations', final id]):
         final s = _shops.where((s) => s['id'] == id).firstOrNull;
         if (s == null) return _err(404, 'installation not found');
         return _json(200, {
-          'installation': s,
+          'installation': _withLicense(s),
+          'payments': _payments[id] ?? const [],
           'uptime': {
             '24h': s['uptime_24h'],
             '7d': s['uptime_30d'] == null ? null : min(1.0, (s['uptime_30d'] as double) + 0.002),
@@ -295,6 +381,47 @@ class DemoControl implements HttpClientAdapter {
       case ('DELETE', ['installations', final id]):
         _shops.removeWhere((s) => s['id'] == id);
         return ResponseBody.fromString('', 204);
+      case ('PUT', ['installations', final id, 'subscription']):
+        final s = _shops.where((s) => s['id'] == id).firstOrNull;
+        if (s == null) return _err(404, 'installation not found');
+        if (body['plan'] != 'basic' && body['plan'] != 'pro') return _err(400, 'plan must be "basic" or "pro"');
+        s['subscription'] = {...body, 'overrides': body['overrides'] ?? <String, bool>{}};
+        return _json(200, _withLicense(s));
+      case ('POST', ['installations', final id, 'payments']):
+        final s = _shops.where((s) => s['id'] == id).firstOrNull;
+        if (s == null) return _err(404, 'installation not found');
+        final sub = (s['subscription'] as Map).cast<String, dynamic>();
+        final months = body['months'] as int;
+        final yesterday = DateTime(_now.year, _now.month, _now.day - 1);
+        final current = sub['paid_until'] == null ? null : DateTime.parse(sub['paid_until'] as String);
+        final from = current != null && current.isAfter(yesterday) ? current : yesterday;
+        final until = _day(DateTime(from.year, from.month + months, from.day));
+        sub
+          ..['paid_until'] = until
+          ..['suspended'] = false;
+        (_payments[id] ??= []).insert(0, {
+          'months': months,
+          'paid_until': until,
+          'note': body['note'] ?? '',
+          'created_at': _iso(DateTime.now()),
+        });
+        return _json(200, {'paid_until': until, 'installation': _withLicense(s)});
+      case ('GET', ['plans']):
+        return _json(200, {
+          'catalog': _catalog,
+          'plans': {
+            'basic': {
+              'features': {for (final f in _catalog) f['key']!: false},
+              'max_devices': 1,
+            },
+            'pro': {
+              'features': {for (final f in _catalog) f['key']!: true},
+              'max_devices': 4,
+            },
+          },
+          'public_key': 'ZGVtby1wdWJsaWMta2V5LWZvci10aGUtY29uc29sZQ==',
+          'support': 'Call or WhatsApp 0712 345 678',
+        });
       case ('POST', ['installations', _, 'token']):
         return _json(200, {'token': 'dkf_demo${++_tokens}_${'y' * 36}'});
       case ('GET', ['errors']):

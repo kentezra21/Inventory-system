@@ -404,11 +404,25 @@ class _DailyChart extends ConsumerWidget {
 
     final days = daily.value;
     final total = days?.fold<int>(0, (a, d) => a + d.totalCents) ?? 0;
+    final charts = ref.watch(licenseInfoProvider).has(Feature.charts);
     return _ChartCard(
       title: 'Sales, last ${filter.chartDays} days',
       subtitle: days == null ? 'Daily revenue' : '${formatCents(total)} in total · daily revenue',
+      action: charts ? null : const UpgradeChip(feature: Feature.charts, label: 'Charts: pay more to unlock'),
       child: days == null
           ? _loading(daily)
+          : !charts
+          ? _Table(
+              headers: const ['Day', 'Sales', 'Revenue'],
+              rows: [
+                for (final (i, d) in days.reversed.take(14).indexed)
+                  [
+                    i == 0 ? 'Today' : '${weekdays[d.day.weekday - 1]} ${d.day.day}/${d.day.month}',
+                    '${d.saleCount}',
+                    formatCents(d.totalCents),
+                  ],
+              ],
+            )
           : _Bars(
               cents: [for (final d in days) d.totalCents],
               label: (i) => i == days.length - 1 ? 'Today' : '${days[i].day.day}',
@@ -447,11 +461,27 @@ class _HourlyChart extends ConsumerWidget {
     }
 
     final span = filter.days > 1 ? 'A typical day across ${filter.label}' : 'Revenue per hour ${filter.label}';
+    final charts = ref.watch(licenseInfoProvider).has(Feature.charts);
     return _ChartCard(
       title: 'Sales by hour',
       subtitle: busiest == null ? span : '$span · busiest at ${hourLabel(busiest.hour)}',
+      action: charts ? null : const UpgradeChip(feature: Feature.charts, label: 'Charts: pay more to unlock'),
       child: hours == null
           ? _loading(hourly)
+          : !charts
+          ? (shown.every((h) => h.saleCount == 0)
+                ? _nothing(context, 'No sales ${filter.label}')
+                : _Table(
+                    headers: const ['Hour', 'Sales', 'Revenue'],
+                    rows: [
+                      for (final h in shown.where((h) => h.saleCount > 0))
+                        [
+                          '${hourLabel(h.hour)} – ${hourLabel((h.hour + 1) % 24)}',
+                          '${h.saleCount}',
+                          formatCents(h.totalCents),
+                        ],
+                    ],
+                  ))
           : _Bars(
               cents: [for (final h in shown) h.totalCents],
               label: (i) => hourLabel(shown[i].hour),
@@ -477,6 +507,7 @@ class _TopSellers extends ConsumerWidget {
     final filter = ref.watch(dashboardFilterProvider);
     final top = ref.watch(_topProvider);
     final items = top.value;
+    final charts = ref.watch(licenseInfoProvider).has(Feature.charts);
     return _ChartCard(
       title: 'Top sellers',
       subtitle: 'Revenue, ${filter.label}',
@@ -492,6 +523,7 @@ class _TopSellers extends ConsumerWidget {
                     cents: t.revenueCents,
                     fraction: t.revenueCents / items.first.revenueCents,
                     caption: '${formatQty(t.qty)} sold',
+                    bar: charts,
                     onTap: () => context.push('/products/${t.productId}'),
                   ),
               ],
@@ -517,6 +549,7 @@ class _BreakdownCardState extends ConsumerState<_BreakdownCard> {
     final groups = ref.watch(_byLocation ? _byLocationProvider : _byCashierProvider);
     final items = groups.value;
     final total = items?.fold<int>(0, (a, g) => a + g.totalCents) ?? 0;
+    final charts = ref.watch(licenseInfoProvider).has(Feature.charts);
 
     return _ChartCard(
       title: _byLocation ? 'Sales by location' : 'Sales by cashier',
@@ -545,6 +578,7 @@ class _BreakdownCardState extends ConsumerState<_BreakdownCard> {
                     caption:
                         '${g.saleCount} ${g.saleCount == 1 ? 'sale' : 'sales'} · ${formatQty(g.itemCount)} items'
                         '${total > 0 ? ' · ${(g.totalCents / total * 100).round()}%' : ''}',
+                    bar: charts,
                   ),
               ],
             ),
@@ -552,10 +586,50 @@ class _BreakdownCardState extends ConsumerState<_BreakdownCard> {
   }
 }
 
+/// A plain table: what plans without charts get instead.
+class _Table extends StatelessWidget {
+  const _Table({required this.headers, required this.rows});
+
+  final List<String> headers;
+  final List<List<String>> rows;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final head = theme.textTheme.labelMedium?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+      fontWeight: FontWeight.w600,
+    );
+    const tabular = TextStyle(fontFeatures: [FontFeature.tabularFigures()]);
+    Widget cell(String text, int i, {TextStyle? style}) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Text(text, textAlign: i == 0 ? TextAlign.left : TextAlign.right, style: style),
+    );
+    return Table(
+      columnWidths: const {0: FlexColumnWidth(2)},
+      border: TableBorder(horizontalInside: BorderSide(color: theme.colorScheme.outlineVariant)),
+      children: [
+        TableRow(children: [for (final (i, h) in headers.indexed) cell(h.toUpperCase(), i, style: head)]),
+        for (final r in rows)
+          TableRow(children: [for (final (i, v) in r.indexed) cell(v, i, style: i == 0 ? null : tabular)]),
+      ],
+    );
+  }
+}
+
 /// A name, its money and a bar sized against the biggest in the list.
 class _ShareRow extends StatelessWidget {
-  const _ShareRow({required this.name, required this.cents, required this.fraction, required this.caption, this.onTap});
+  const _ShareRow({
+    required this.name,
+    required this.cents,
+    required this.fraction,
+    required this.caption,
+    this.onTap,
+    this.bar = true,
+  });
 
+  /// False on plans without charts: the row is plain text.
+  final bool bar;
   final String name;
   final int cents;
   final double fraction;
@@ -583,20 +657,22 @@ class _ShareRow extends StatelessWidget {
                 ),
               ],
             ),
-            const SizedBox(height: 4),
-            LayoutBuilder(
-              builder: (context, c) => Align(
-                alignment: Alignment.centerLeft,
-                child: Container(
-                  width: math.max(4, c.maxWidth * fraction),
-                  height: 8,
-                  decoration: BoxDecoration(
-                    color: chartColor(context),
-                    borderRadius: const BorderRadius.horizontal(right: Radius.circular(4)),
+            if (bar) ...[
+              const SizedBox(height: 4),
+              LayoutBuilder(
+                builder: (context, c) => Align(
+                  alignment: Alignment.centerLeft,
+                  child: Container(
+                    width: math.max(4, c.maxWidth * fraction),
+                    height: 8,
+                    decoration: BoxDecoration(
+                      color: chartColor(context),
+                      borderRadius: const BorderRadius.horizontal(right: Radius.circular(4)),
+                    ),
                   ),
                 ),
               ),
-            ),
+            ],
             const SizedBox(height: 2),
             Text(caption, style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
           ],

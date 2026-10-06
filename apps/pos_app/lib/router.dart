@@ -41,8 +41,14 @@ final routerProvider = Provider<GoRouter>((ref) {
           ],
         ),
       ),
-      GoRoute(path: '/', builder: (_, _) => const SalePage()),
-      GoRoute(path: '/today', builder: (_, _) => const TodayPage()),
+      GoRoute(
+        path: '/',
+        builder: (_, _) => const SubscriptionGate(what: 'The till', child: SalePage()),
+      ),
+      GoRoute(
+        path: '/today',
+        builder: (_, _) => const SubscriptionGate(what: 'The till', child: TodayPage()),
+      ),
     ],
   );
 });

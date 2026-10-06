@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -10,10 +11,13 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+	_ "time/tzdata" // the distroless image has no zoneinfo
 
 	"github.com/kentezra21/inventory-system/backend/internal/auth"
 	"github.com/kentezra21/inventory-system/backend/internal/config"
 	"github.com/kentezra21/inventory-system/backend/internal/db"
+	"github.com/kentezra21/inventory-system/backend/internal/entitlement"
+	"github.com/kentezra21/inventory-system/backend/internal/license"
 	"github.com/kentezra21/inventory-system/backend/internal/server"
 )
 
@@ -47,9 +51,21 @@ func run() error {
 		return err
 	}
 
+	var pub ed25519.PublicKey
+	if cfg.ControlPublicKey != "" {
+		if pub, err = license.ParsePublicKey(cfg.ControlPublicKey); err != nil {
+			return err
+		}
+	}
+	lic := entitlement.NewManager(pool, pub, cfg.Location)
+	if err := lic.Load(ctx); err != nil {
+		return err
+	}
+	slog.Info("license", "plan", lic.State().Plan, "billing", lic.State().Billing)
+
 	srv := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           server.New(ctx, cfg, pool),
+		Handler:           server.New(ctx, cfg, pool, lic),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		IdleTimeout:       120 * time.Second,

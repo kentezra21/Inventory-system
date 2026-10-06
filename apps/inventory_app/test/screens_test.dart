@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:core/core.dart';
 import 'package:dio/dio.dart';
+import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -20,12 +21,20 @@ void main() {
     events = _ScriptedEvents();
   });
 
-  Future<ProviderContainer> pumpApp(WidgetTester tester, Size size, {String email = 'owner@shop.com'}) async {
+  late DemoBackend demo;
+
+  Future<ProviderContainer> pumpApp(
+    WidgetTester tester,
+    Size size, {
+    String email = 'owner@shop.com',
+    String? plan,
+    String billing = 'active',
+  }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
 
-    final demo = DemoBackend(latency: Duration.zero);
+    demo = DemoBackend(latency: Duration.zero, plan: plan, billing: billing);
     final container = ProviderContainer(
       overrides: [
         tokenStorageProvider.overrideWithValue(InMemoryTokenStorage()),
@@ -38,6 +47,7 @@ void main() {
             sessions: ref.watch(sessionStoreProvider),
             dio: Dio()..httpClientAdapter = demo,
             plainDio: Dio()..httpClientAdapter = demo,
+            deviceId: () => ref.read(deviceIdentityProvider).id,
           ),
         ),
       ],
@@ -282,6 +292,72 @@ void main() {
     expect(find.text('Sales by location'), findsOneWidget);
     expect(find.text('Market Kiosk'), findsNWidgets(2)); // the chip and the only row
     expect(find.text('Main Store'), findsNothing);
+  });
+
+  testWidgets('Basic: the dashboard shows tables, and low stock does not notify the phone', (tester) async {
+    final c = await pumpApp(tester, const Size(1440, 900), plan: 'basic');
+    await signIn(tester, c, 'manager@shop.com');
+    await visit(tester, c, '/dashboard');
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Sales, last 14 days'), findsOneWidget);
+    expect(find.byType(BarChart), findsNothing);
+    expect(find.text('REVENUE'), findsWidgets, reason: 'tables instead of charts');
+    expect(find.text('Charts: pay more to unlock'), findsWidgets);
+    await tester.tap(find.text('Charts: pay more to unlock').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Contact support to upgrade'), findsOneWidget);
+    expect(find.text('Call or WhatsApp 0712 345 678'), findsOneWidget);
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+
+    // Low stock still shows in the app, but not as a phone notification.
+    expect(find.text('Low stock'), findsWidgets);
+    expect(notifications.shown, isEmpty);
+  });
+
+  testWidgets('an expired subscription locks the dashboard; grace warns first', (tester) async {
+    var c = await pumpApp(tester, const Size(1440, 900), plan: 'pro', billing: 'grace');
+    await signIn(tester, c, 'owner@shop.com');
+    await visit(tester, c, '/dashboard');
+    expect(find.textContaining('Payment is overdue'), findsOneWidget);
+    expect(find.text('Sales, last 14 days'), findsOneWidget);
+
+    demo.billing = 'locked';
+    await tester.runAsync(() => c.read(licenseProvider.notifier).refresh());
+    await tester.pumpAndSettle();
+    expect(find.text('Subscription expired'), findsOneWidget);
+    expect(find.textContaining('The dashboard is locked'), findsOneWidget);
+
+    // Paying unlocks it.
+    demo.billing = 'active';
+    await tester.tap(find.text('I’ve paid: check again'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await tester.pumpAndSettle();
+    expect(find.text('Subscription expired'), findsNothing);
+  });
+
+  testWidgets('Basic: scanning needs a set-up device; a manager sets one up', (tester) async {
+    final c = await pumpApp(tester, const Size(1440, 900), plan: 'basic');
+    await signIn(tester, c, 'manager@shop.com');
+    await visit(tester, c, '/scan');
+    expect(find.text('Type a barcode or name'), findsOneWidget);
+    await tester.tap(find.byTooltip('Scanning isn’t set up on this device'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Dukaflow Basic allows 1 scanning device'), findsOneWidget);
+    await tester.tap(find.text('Manage devices'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Use this device for scanning'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Set up'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await tester.pumpAndSettle();
+    expect(find.text('Android phone (this device)'), findsOneWidget);
+    expect(demo.captureDevices.keys, [c.read(deviceIdentityProvider).id]);
+    await tester.runAsync(() => c.read(licenseProvider.notifier).refresh());
+    expect(c.read(canScanProvider), isTrue);
   });
 
   testWidgets('clerks are not sent stock alerts', (tester) async {

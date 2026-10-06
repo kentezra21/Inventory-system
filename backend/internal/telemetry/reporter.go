@@ -5,12 +5,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"runtime"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/kentezra21/inventory-system/backend/internal/license"
 )
 
 // Heartbeat is what a shop's API sends the control plane every minute. Its
@@ -24,6 +27,18 @@ type Heartbeat struct {
 	GoVersion string    `json:"go_version"`
 	Usage     Usage     `json:"usage"`
 	Events    []Event   `json:"events"`
+	// Devices registered for scanning, and the billing state the shop is
+	// enforcing, so the developer sees what the shop sees.
+	Devices int    `json:"devices"`
+	License string `json:"license"`
+}
+
+// Licensing is the shop's entitlement manager, as the reporter needs it.
+type Licensing interface {
+	State() license.State
+	Save(ctx context.Context, s license.Signed) error
+	DeviceCount(ctx context.Context) (int, error)
+	Persist(ctx context.Context)
 }
 
 // Reporter sends heartbeats to the control plane. Problems reported by the
@@ -33,16 +48,17 @@ type Reporter struct {
 	url, token, version string
 	pool                *pgxpool.Pool
 	store               *Store
+	lic                 Licensing
 	client              *http.Client
 	interval            time.Duration
 	started             time.Time
 	now                 func() time.Time
 }
 
-func NewReporter(controlURL, token, version string, pool *pgxpool.Pool, store *Store) *Reporter {
+func NewReporter(controlURL, token, version string, pool *pgxpool.Pool, store *Store, lic Licensing) *Reporter {
 	return &Reporter{
 		url: controlURL + "/control/v1/ingest/heartbeat", token: token, version: version,
-		pool: pool, store: store,
+		pool: pool, store: store, lic: lic,
 		client:   &http.Client{Timeout: 15 * time.Second},
 		interval: time.Minute,
 		started:  time.Now(),
@@ -100,6 +116,10 @@ func (r *Reporter) Send(ctx context.Context) error {
 	if hb.Events == nil {
 		hb.Events = []Event{}
 	}
+	hb.License = string(r.lic.State().Billing)
+	if hb.DBOK {
+		hb.Devices, _ = r.lic.DeviceCount(ctx)
+	}
 
 	body, err := json.Marshal(hb)
 	if err != nil {
@@ -119,6 +139,19 @@ func (r *Reporter) Send(ctx context.Context) error {
 	if res.StatusCode/100 != 2 {
 		return fmt.Errorf("control plane answered %s", res.Status)
 	}
+	var reply struct {
+		Entitlement *license.Signed `json:"entitlement"`
+	}
+	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&reply); err != nil {
+		return fmt.Errorf("control plane reply: %w", err)
+	}
+	if reply.Entitlement != nil {
+		if err := r.lic.Save(ctx, *reply.Entitlement); err != nil {
+			// A reply that doesn't verify (wrong CONTROL_PUBLIC_KEY?) changes nothing.
+			slog.Error("entitlement from the control plane rejected", "err", err)
+		}
+	}
+	r.lic.Persist(ctx)
 
 	ids := make([]int64, len(hb.Events))
 	for i, e := range hb.Events {

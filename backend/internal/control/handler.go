@@ -2,6 +2,7 @@ package control
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"log/slog"
 	"net"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/kentezra21/inventory-system/backend/internal/auth"
 	"github.com/kentezra21/inventory-system/backend/internal/httpx"
+	"github.com/kentezra21/inventory-system/backend/internal/license"
 	"github.com/kentezra21/inventory-system/backend/internal/telemetry"
 )
 
@@ -26,20 +28,33 @@ type Handler struct {
 	tokens   *Tokens
 	notifier Notifier
 	limiter  *loginLimiter
+	lic      LicenseConfig
 	now      func() time.Time
+}
+
+// LicenseConfig is how the control plane signs entitlements.
+type LicenseConfig struct {
+	Key ed25519.PrivateKey
+	// Support is shown in the apps under "Contact support to upgrade".
+	Support string
+	// Location is the time zone billing days are counted in.
+	Location *time.Location
 }
 
 type h = httpx.HandlerFunc
 
 // NewServer builds the control plane's HTTP API.
-func NewServer(pool *pgxpool.Pool, store *Store, tokens *Tokens, notifier Notifier, corsOrigins []string) http.Handler {
-	hd := &Handler{store: store, tokens: tokens, notifier: notifier, limiter: newLoginLimiter(), now: time.Now}
+func NewServer(pool *pgxpool.Pool, store *Store, tokens *Tokens, notifier Notifier, lic LicenseConfig, corsOrigins []string) http.Handler {
+	if lic.Location == nil {
+		lic.Location = time.UTC
+	}
+	hd := &Handler{store: store, tokens: tokens, notifier: notifier, limiter: newLoginLimiter(), lic: lic, now: time.Now}
 
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID, middleware.RealIP, middleware.Recoverer)
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins: corsOrigins,
-		AllowedMethods: []string{"GET", "POST", "PATCH", "DELETE", "OPTIONS"},
+		AllowedMethods: []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
 		AllowedHeaders: []string{"Authorization", "Content-Type"},
 		MaxAge:         300,
 	}))
@@ -68,6 +83,9 @@ func NewServer(pool *pgxpool.Pool, store *Store, tokens *Tokens, notifier Notifi
 			r.Method(http.MethodPatch, "/installations/{id}", h(hd.Update))
 			r.Method(http.MethodDelete, "/installations/{id}", h(hd.Delete))
 			r.Method(http.MethodPost, "/installations/{id}/token", h(hd.Rotate))
+			r.Method(http.MethodPut, "/installations/{id}/subscription", h(hd.SetSubscription))
+			r.Method(http.MethodPost, "/installations/{id}/payments", h(hd.RecordPayment))
+			r.Method(http.MethodGet, "/plans", h(hd.Plans))
 			r.Method(http.MethodGet, "/incidents", h(hd.Incidents))
 			r.Method(http.MethodGet, "/errors", h(hd.Errors))
 			r.Method(http.MethodGet, "/alerts", h(hd.Alerts))
@@ -140,10 +158,22 @@ func (hd *Handler) Heartbeat(w http.ResponseWriter, r *http.Request) error {
 	if err := httpx.Decode(r, &hb); err != nil {
 		return err
 	}
-	t, err := hd.store.RecordHeartbeat(r.Context(), HashToken(token), hb, hd.now())
+	now := hd.now()
+	id, t, err := hd.store.RecordHeartbeat(r.Context(), HashToken(token), hb, now)
 	if errors.Is(err, ErrUnknownToken) {
 		return httpx.Unauthorized("unknown installation token")
 	}
+	if err != nil {
+		return err
+	}
+	if err := hd.store.SaveShopReport(r.Context(), id, hb.Devices, hb.License); err != nil {
+		return err
+	}
+	sub, name, err := hd.store.Subscription(r.Context(), id)
+	if err != nil {
+		return err
+	}
+	signed, err := license.Sign(sub.Entitlement(id, name, hd.lic.Support, now), hd.lic.Key)
 	if err != nil {
 		return err
 	}
@@ -153,7 +183,7 @@ func (hd *Handler) Heartbeat(w http.ResponseWriter, r *http.Request) error {
 			deliver(hd.notifier, a)
 		}
 	}
-	return httpx.JSON(w, http.StatusOK, map[string]any{"ok": true, "received": len(hb.Events)})
+	return httpx.JSON(w, http.StatusOK, map[string]any{"ok": true, "received": len(hb.Events), "entitlement": signed})
 }
 
 // Console --------------------------------------------------------------------
@@ -252,8 +282,12 @@ func (hd *Handler) Get(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	payments, err := hd.store.Payments(ctx, id, 12)
+	if err != nil {
+		return err
+	}
 	return httpx.JSON(w, http.StatusOK, map[string]any{
-		"installation": inst, "uptime": up, "daily": daily, "incidents": incidents, "errors": errs,
+		"installation": inst, "uptime": up, "daily": daily, "incidents": incidents, "errors": errs, "payments": payments,
 	})
 }
 
@@ -376,6 +410,80 @@ func (hd *Handler) TestAlert(w http.ResponseWriter, r *http.Request) error {
 		return &httpx.Error{Status: http.StatusBadGateway, Code: "notify_failed", Message: "couldn't send: " + err.Error()}
 	}
 	return httpx.JSON(w, http.StatusOK, map[string]bool{"sent": true})
+}
+
+// Plans ------------------------------------------------------------------------
+
+// Plans describes the features, each plan's defaults, and what a shop needs
+// to verify entitlements.
+func (hd *Handler) Plans(w http.ResponseWriter, r *http.Request) error {
+	plans := map[license.Plan]any{}
+	for _, p := range []license.Plan{license.PlanBasic, license.PlanPro} {
+		f, n := license.Defaults(p)
+		plans[p] = map[string]any{"features": f, "max_devices": n}
+	}
+	return httpx.JSON(w, http.StatusOK, map[string]any{
+		"catalog": license.Catalog, "plans": plans, "public_key": PublicKey(hd.lic.Key), "support": hd.lic.Support,
+	})
+}
+
+// SetSubscription replaces a shop's plan, switches and billing. The shop
+// picks it up with its next heartbeat, within a minute.
+func (hd *Handler) SetSubscription(w http.ResponseWriter, r *http.Request) error {
+	id, err := idParam(r)
+	if err != nil {
+		return err
+	}
+	var sub Subscription
+	if err := httpx.Decode(r, &sub); err != nil {
+		return err
+	}
+	if err := sub.Validate(); err != nil {
+		return httpx.BadRequest(err.Error())
+	}
+	if err := hd.store.SetSubscription(r.Context(), id, sub); errors.Is(err, ErrNotFound) {
+		return httpx.NotFound("installation not found")
+	} else if err != nil {
+		return err
+	}
+	inst, err := hd.store.Installation(r.Context(), id, hd.now())
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, inst)
+}
+
+// RecordPayment extends the paid period and lifts a suspension.
+func (hd *Handler) RecordPayment(w http.ResponseWriter, r *http.Request) error {
+	id, err := idParam(r)
+	if err != nil {
+		return err
+	}
+	var in struct {
+		Months int    `json:"months"`
+		Note   string `json:"note"`
+	}
+	if err := httpx.Decode(r, &in); err != nil {
+		return err
+	}
+	if in.Months < 1 || in.Months > 24 {
+		return httpx.BadRequest("months must be between 1 and 24")
+	}
+	if len(in.Note) > 200 {
+		return httpx.BadRequest("note is too long")
+	}
+	until, err := hd.store.RecordPayment(r.Context(), id, in.Months, strings.TrimSpace(in.Note), hd.now().In(hd.lic.Location))
+	if errors.Is(err, ErrNotFound) {
+		return httpx.NotFound("installation not found")
+	}
+	if err != nil {
+		return err
+	}
+	inst, err := hd.store.Installation(r.Context(), id, hd.now())
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, map[string]any{"paid_until": until, "installation": inst})
 }
 
 // Params -----------------------------------------------------------------------

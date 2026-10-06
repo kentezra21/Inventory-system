@@ -115,6 +115,9 @@ class Installation {
     this.uptime30d,
     this.errors24h = 0,
     this.openIncident,
+    this.subscription = const Subscription(),
+    this.license = const LicenseState(),
+    this.devicesInUse = 0,
   });
 
   factory Installation.fromJson(Map<String, dynamic> j) => Installation(
@@ -135,6 +138,9 @@ class Installation {
     uptime30d: _double(j['uptime_30d']),
     errors24h: _int(j['errors_24h']),
     openIncident: j['open_incident'] == null ? null : Incident.fromJson(_map(j['open_incident'])),
+    subscription: Subscription.fromJson(_map(j['subscription'])),
+    license: LicenseState.fromJson(_map(j['license'])),
+    devicesInUse: _int(j['devices_in_use']),
   );
 
   final String id;
@@ -156,6 +162,13 @@ class Installation {
   final double? uptime30d;
   final int errors24h;
   final Incident? openIncident;
+  final Subscription subscription;
+
+  /// The plan as it applies now: effective features, billing state.
+  final LicenseState license;
+
+  /// Scanning devices the shop has set up, as it last reported.
+  final int devicesInUse;
 }
 
 class DayUsage {
@@ -254,6 +267,10 @@ class Overview {
     required this.recent,
     required this.topErrors,
     this.uptime30d,
+    this.pro = 0,
+    this.basic = 0,
+    this.inGrace = 0,
+    this.locked = 0,
   });
 
   factory Overview.fromJson(Map<String, dynamic> j) {
@@ -277,6 +294,10 @@ class Overview {
       networkErrors24h: _int(errors['network']),
       crashes24h: _int(errors['exception']),
       uptime30d: _double(j['uptime_30d']),
+      pro: _int(_map(j['billing'])['pro']),
+      basic: _int(_map(j['billing'])['basic']),
+      inGrace: _int(_map(j['billing'])['grace']),
+      locked: _int(_map(j['billing'])['locked']),
       daily: _list(j['daily']).map(DayUsage.fromJson).toList(),
       open: _list(j['open_incidents']).map(Incident.fromJson).toList(),
       recent: _list(j['recent_incidents']).map(Incident.fromJson).toList(),
@@ -294,6 +315,12 @@ class Overview {
   final int networkErrors24h;
   final int crashes24h;
   final double? uptime30d;
+
+  /// Shops per plan, and how many are overdue or locked.
+  final int pro;
+  final int basic;
+  final int inGrace;
+  final int locked;
   final List<DayUsage> daily;
   final List<Incident> open;
   final List<Incident> recent;
@@ -325,6 +352,7 @@ class ShopDetail {
     required this.daily,
     required this.incidents,
     required this.errors,
+    this.payments = const [],
   });
 
   factory ShopDetail.fromJson(Map<String, dynamic> j) => ShopDetail(
@@ -333,6 +361,7 @@ class ShopDetail {
     daily: _list(j['daily']).map(DayUsage.fromJson).toList(),
     incidents: _list(j['incidents']).map(Incident.fromJson).toList(),
     errors: _list(j['errors']).map(ErrorGroup.fromJson).toList(),
+    payments: _list(j['payments']).map(Payment.fromJson).toList(),
   );
 
   final Installation shop;
@@ -340,6 +369,160 @@ class ShopDetail {
   final List<DayUsage> daily;
   final List<Incident> incidents;
   final List<ErrorGroup> errors;
+  final List<Payment> payments;
+}
+
+/// A shop's plan and billing as the developer set them.
+class Subscription {
+  const Subscription({
+    this.plan = 'basic',
+    this.overrides = const {},
+    this.maxDevices,
+    this.paidUntil,
+    this.graceDays = 7,
+    this.suspended = false,
+    this.note = '',
+  });
+
+  factory Subscription.fromJson(Map<String, dynamic> j) => Subscription(
+    plan: j['plan'] as String? ?? 'basic',
+    overrides: _map(j['overrides']).map((k, v) => MapEntry(k, v == true)),
+    maxDevices: (j['max_devices'] as num?)?.toInt(),
+    paidUntil: j['paid_until'] == null ? null : DateTime.parse(j['paid_until'] as String),
+    graceDays: _int(j['grace_days'] ?? 7),
+    suspended: j['suspended'] as bool? ?? false,
+    note: j['note'] as String? ?? '',
+  );
+
+  /// `basic` or `pro`.
+  final String plan;
+
+  /// Features switched away from the plan's default.
+  final Map<String, bool> overrides;
+
+  /// Scanning-device limit; null follows the plan.
+  final int? maxDevices;
+
+  /// Last paid day; null means billing isn't enforced.
+  final DateTime? paidUntil;
+  final int graceDays;
+  final bool suspended;
+  final String note;
+
+  static String _day(DateTime d) => '${d.year}-${'${d.month}'.padLeft(2, '0')}-${'${d.day}'.padLeft(2, '0')}';
+
+  Map<String, dynamic> toJson() => {
+    'plan': plan,
+    'overrides': overrides,
+    'max_devices': maxDevices,
+    'paid_until': paidUntil == null ? null : _day(paidUntil!),
+    'grace_days': graceDays,
+    'suspended': suspended,
+    'note': note,
+  };
+
+  Subscription copyWith({
+    String? plan,
+    Map<String, bool>? overrides,
+    int? Function()? maxDevices,
+    DateTime? Function()? paidUntil,
+    int? graceDays,
+    bool? suspended,
+  }) => Subscription(
+    plan: plan ?? this.plan,
+    overrides: overrides ?? this.overrides,
+    maxDevices: maxDevices == null ? this.maxDevices : maxDevices(),
+    paidUntil: paidUntil == null ? this.paidUntil : paidUntil(),
+    graceDays: graceDays ?? this.graceDays,
+    suspended: suspended ?? this.suspended,
+    note: note,
+  );
+}
+
+/// The effective entitlement, evaluated now.
+class LicenseState {
+  const LicenseState({
+    this.plan = 'basic',
+    this.features = const {},
+    this.maxDevices = 1,
+    this.billing = 'active',
+    this.daysLeft,
+    this.locksOn,
+  });
+
+  factory LicenseState.fromJson(Map<String, dynamic> j) => LicenseState(
+    plan: j['plan'] as String? ?? 'basic',
+    features: _map(j['features']).map((k, v) => MapEntry(k, v == true)),
+    maxDevices: _int(j['max_capture_devices']),
+    billing: j['billing'] as String? ?? 'active',
+    daysLeft: (j['days_left'] as num?)?.toInt(),
+    locksOn: j['locks_on'] == null ? null : DateTime.parse(j['locks_on'] as String),
+  );
+
+  final String plan;
+  final Map<String, bool> features;
+  final int maxDevices;
+
+  /// `active`, `grace`, `locked` or `suspended`.
+  final String billing;
+  final int? daysLeft;
+  final DateTime? locksOn;
+
+  bool get locked => billing == 'locked' || billing == 'suspended';
+}
+
+class Payment {
+  const Payment({required this.months, required this.paidUntil, required this.note, required this.createdAt});
+
+  factory Payment.fromJson(Map<String, dynamic> j) => Payment(
+    months: _int(j['months']),
+    paidUntil: DateTime.parse(j['paid_until'] as String),
+    note: j['note'] as String? ?? '',
+    createdAt: _time(j['created_at'])!,
+  );
+
+  final int months;
+  final DateTime paidUntil;
+  final String note;
+  final DateTime createdAt;
+}
+
+/// The features a plan can switch, and each plan's defaults.
+class PlanCatalog {
+  const PlanCatalog({
+    required this.features,
+    required this.defaults,
+    required this.maxDevices,
+    this.publicKey = '',
+    this.support = '',
+  });
+
+  factory PlanCatalog.fromJson(Map<String, dynamic> j) {
+    final plans = _map(j['plans']);
+    return PlanCatalog(
+      features: [
+        for (final f in _list(j['catalog']))
+          (key: f['key'] as String, label: f['label'] as String, about: f['about'] as String? ?? ''),
+      ],
+      defaults: {
+        for (final MapEntry(:key, :value) in plans.entries)
+          key: _map(_map(value)['features']).map((k, v) => MapEntry(k, v == true)),
+      },
+      maxDevices: {for (final MapEntry(:key, :value) in plans.entries) key: _int(_map(value)['max_devices'])},
+      publicKey: j['public_key'] as String? ?? '',
+      support: j['support'] as String? ?? '',
+    );
+  }
+
+  final List<({String key, String label, String about})> features;
+
+  /// plan → feature → on.
+  final Map<String, Map<String, bool>> defaults;
+  final Map<String, int> maxDevices;
+
+  /// What each shop server needs as CONTROL_PUBLIC_KEY.
+  final String publicKey;
+  final String support;
 }
 
 /// The signed-in developer.

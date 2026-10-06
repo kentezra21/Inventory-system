@@ -20,6 +20,7 @@ import (
 	"github.com/kentezra21/inventory-system/backend/controlmigrations"
 	"github.com/kentezra21/inventory-system/backend/internal/auth"
 	"github.com/kentezra21/inventory-system/backend/internal/db"
+	"github.com/kentezra21/inventory-system/backend/internal/license"
 	"github.com/kentezra21/inventory-system/backend/internal/telemetry"
 )
 
@@ -98,14 +99,14 @@ func TestOutageLifecycleAndUptime(t *testing.T) {
 		Events: []telemetry.Event{{ID: 1, App: "pos", Kind: "network_error", Message: "Connection timed out", Count: 4,
 			Platform: "android", AppVersion: "1.0.0", FirstAt: t0, LastAt: t0}}}
 
-	tr, err := s.RecordHeartbeat(ctx, HashToken(token), hb, t0)
+	_, tr, err := s.RecordHeartbeat(ctx, HashToken(token), hb, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if tr == nil || tr.From != StatusPending || tr.To != StatusUp {
 		t.Fatalf("first heartbeat should bring it up: %+v", tr)
 	}
-	if _, err := s.RecordHeartbeat(ctx, "nope", hb, t0); err != ErrUnknownToken {
+	if _, _, err := s.RecordHeartbeat(ctx, "nope", hb, t0); err != ErrUnknownToken {
 		t.Fatalf("unknown token: %v", err)
 	}
 
@@ -126,7 +127,7 @@ func TestOutageLifecycleAndUptime(t *testing.T) {
 
 	// Back 30 minutes after it went quiet. The same event resent is ignored.
 	back := t0.Add(30 * time.Minute)
-	tr, err = s.RecordHeartbeat(ctx, HashToken(token), hb, back)
+	_, tr, err = s.RecordHeartbeat(ctx, HashToken(token), hb, back)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,11 +137,11 @@ func TestOutageLifecycleAndUptime(t *testing.T) {
 
 	// A database failure is an outage too, ended by the next healthy heartbeat.
 	hb.DBOK, hb.Events = false, nil
-	if tr, err = s.RecordHeartbeat(ctx, HashToken(token), hb, back.Add(time.Minute)); err != nil || tr.Reason != "database_down" {
+	if _, tr, err = s.RecordHeartbeat(ctx, HashToken(token), hb, back.Add(time.Minute)); err != nil || tr.Reason != "database_down" {
 		t.Fatalf("database down: %+v %v", tr, err)
 	}
 	hb.DBOK = true
-	if tr, err = s.RecordHeartbeat(ctx, HashToken(token), hb, back.Add(3*time.Minute)); err != nil || tr.To != StatusUp {
+	if _, tr, err = s.RecordHeartbeat(ctx, HashToken(token), hb, back.Add(3*time.Minute)); err != nil || tr.To != StatusUp {
 		t.Fatalf("database back: %+v %v", tr, err)
 	}
 
@@ -207,7 +208,12 @@ func TestConsoleAPI(t *testing.T) {
 	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM developers WHERE email = $1`, email) })
 
 	alerts := &recorder{}
-	srv := httptest.NewServer(NewServer(pool, s, NewTokens(strings.Repeat("k", 32), time.Hour), alerts, []string{"*"}))
+	key, err := s.SigningKey(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lic := LicenseConfig{Key: key, Support: "Call 0700 000 000"}
+	srv := httptest.NewServer(NewServer(pool, s, NewTokens(strings.Repeat("k", 32), time.Hour), alerts, lic, []string{"*"}))
 	t.Cleanup(srv.Close) // registered first, so it runs after the deletes below
 
 	call := func(method, path, token string, body any) (int, map[string]any) {
@@ -271,6 +277,54 @@ func TestConsoleAPI(t *testing.T) {
 	}
 	if code, ov := call("GET", "/control/v1/overview", dev, nil); code != 200 || ov["installations"].(map[string]any)["up"].(float64) < 1 {
 		t.Fatalf("overview: %d %v", code, ov)
+	}
+
+	// Plans: switch the shop to Pro with charts off and a due date, record a
+	// payment, and check what the shop receives in its heartbeat reply.
+	code, plans := call("GET", "/control/v1/plans", dev, nil)
+	if code != 200 || len(plans["catalog"].([]any)) != len(license.Catalog) {
+		t.Fatalf("plans: %d %v", code, plans)
+	}
+	pub, err := license.ParsePublicKey(plans["public_key"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, bad := call("PUT", "/control/v1/installations/"+instID+"/subscription", dev,
+		map[string]any{"plan": "gold", "grace_days": 7}); code != 400 {
+		t.Fatalf("unknown plan accepted: %d %v", code, bad)
+	}
+	code, inst := call("PUT", "/control/v1/installations/"+instID+"/subscription", dev, map[string]any{
+		"plan": "pro", "overrides": map[string]bool{"charts": false}, "paid_until": "2020-01-31", "grace_days": 7,
+	})
+	if code != 200 || inst["license"].(map[string]any)["billing"] != "locked" {
+		t.Fatalf("subscription: %d %v", code, inst)
+	}
+	code, paid := call("POST", "/control/v1/installations/"+instID+"/payments", dev, map[string]any{"months": 1, "note": "M-Pesa QX12"})
+	if code != 200 || paid["installation"].(map[string]any)["license"].(map[string]any)["billing"] != "active" {
+		t.Fatalf("payment should reactivate (paying late restarts from today): %d %v", code, paid)
+	}
+
+	body, _ := json.Marshal(telemetry.Heartbeat{DBOK: true, Devices: 3, License: "active"})
+	req, _ := http.NewRequest("POST", srv.URL+"/control/v1/ingest/heartbeat", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+instToken)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reply struct{ Entitlement license.Signed }
+	_ = json.NewDecoder(res.Body).Decode(&reply)
+	res.Body.Close()
+	ent, err := reply.Entitlement.Verify(pub)
+	if err != nil {
+		t.Fatalf("entitlement doesn't verify with the published key: %v", err)
+	}
+	if ent.Plan != license.PlanPro || ent.Has(license.FeatureCharts) || !ent.Has(license.FeatureReceiptArchive) ||
+		ent.MaxCaptureDevices != 4 || ent.PaidUntil == "" || ent.Support != "Call 0700 000 000" || ent.InstallationID != instID {
+		t.Fatalf("entitlement: %+v", ent)
+	}
+	code, detail = call("GET", "/control/v1/installations/"+instID, dev, nil)
+	if code != 200 || detail["installation"].(map[string]any)["devices_in_use"].(float64) != 3 || len(detail["payments"].([]any)) != 1 {
+		t.Fatalf("detail after heartbeat: %d %v", code, detail)
 	}
 
 	// After rotating, the old token stops working.

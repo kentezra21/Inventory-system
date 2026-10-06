@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/kentezra21/inventory-system/backend/internal/license"
 	"github.com/kentezra21/inventory-system/backend/internal/telemetry"
 )
 
@@ -49,6 +50,11 @@ type Installation struct {
 	Uptime30d    *float64        `json:"uptime_30d"`
 	Errors24h    int             `json:"errors_24h"`
 	OpenIncident *Incident       `json:"open_incident"`
+
+	Subscription Subscription  `json:"subscription"`
+	License      license.State `json:"license"` // the effective entitlement, evaluated now
+	DevicesInUse int           `json:"devices_in_use"`
+	ShopBilling  string        `json:"shop_billing"` // as the shop last reported it
 }
 
 type Incident struct {
@@ -72,9 +78,19 @@ type Transition struct {
 	Down   time.Duration
 }
 
-type Store struct{ pool *pgxpool.Pool }
+type Store struct {
+	pool *pgxpool.Pool
+	// loc is the developer's time zone: billing days are counted in it.
+	loc *time.Location
+}
 
-func NewStore(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
+func NewStore(pool *pgxpool.Pool) *Store { return &Store{pool: pool, loc: time.UTC} }
+
+// WithLocation sets the time zone billing days are counted in.
+func (s *Store) WithLocation(loc *time.Location) *Store {
+	s.loc = loc
+	return s
+}
 
 // uptime is SQL for the share of [from, now] that installation `i` was up,
 // counted from its first heartbeat; null before that. %[1]s is the from
@@ -134,7 +150,9 @@ const selectInstallation = `
 	       %s, %s,
 	       COALESCE((SELECT sum(e.count) FROM client_errors e
 	                 WHERE e.installation_id = i.id AND e.last_at > $1::timestamptz - interval '24 hours'), 0)::int,
-	       o.id, o.reason, o.started_at
+	       o.id, o.reason, o.started_at,
+	       i.plan, i.features, i.max_devices, to_char(i.paid_until, 'YYYY-MM-DD'), i.grace_days, i.suspended,
+	       i.billing_note, i.devices_in_use, i.shop_billing
 	FROM installations i
 	LEFT JOIN incidents o ON o.installation_id = i.id AND o.ended_at IS NULL`
 
@@ -144,18 +162,25 @@ func installationQuery() string {
 		uptimeSQL(`($1::timestamptz - interval '30 days')`, `$1::timestamptz`))
 }
 
-func scanInstallation(row pgx.Row, now time.Time) (Installation, error) {
+func (s *Store) scanInstallation(row pgx.Row, now time.Time) (Installation, error) {
 	var i Installation
-	var usage []byte
+	var usage, overrides []byte
+	sub := &i.Subscription
 	var openID *int64
 	var openReason *string
 	var openStart *time.Time
 	err := row.Scan(&i.ID, &i.Name, &i.Contact, &i.Status, &i.StatusSince, &i.FirstSeenAt, &i.LastSeenAt, &i.Version,
 		&i.StartedAt, &i.DBOK, &i.DBLatencyMS, &usage, &i.CreatedAt, &i.Uptime24h, &i.Uptime30d, &i.Errors24h,
-		&openID, &openReason, &openStart)
+		&openID, &openReason, &openStart,
+		&sub.Plan, &overrides, &sub.MaxDevices, &sub.PaidUntil, &sub.GraceDays, &sub.Suspended, &sub.Note,
+		&i.DevicesInUse, &i.ShopBilling)
 	if err != nil {
 		return i, err
 	}
+	sub.Overrides = map[license.Feature]bool{}
+	_ = json.Unmarshal(overrides, &sub.Overrides)
+	i.License = sub.Entitlement(i.ID, i.Name, "", now).Evaluate(now, s.loc)
+	i.License.Verified = true
 	if len(usage) > 0 {
 		_ = json.Unmarshal(usage, &i.Usage)
 	}
@@ -175,7 +200,7 @@ func (s *Store) Installations(ctx context.Context, now time.Time) ([]Installatio
 	if err != nil {
 		return nil, err
 	}
-	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Installation, error) { return scanInstallation(row, now) })
+	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Installation, error) { return s.scanInstallation(row, now) })
 	if items == nil {
 		items = []Installation{}
 	}
@@ -183,7 +208,7 @@ func (s *Store) Installations(ctx context.Context, now time.Time) ([]Installatio
 }
 
 func (s *Store) Installation(ctx context.Context, id uuid.UUID, now time.Time) (Installation, error) {
-	i, err := scanInstallation(s.pool.QueryRow(ctx, installationQuery()+` WHERE i.id = $2`, now, id), now)
+	i, err := s.scanInstallation(s.pool.QueryRow(ctx, installationQuery()+` WHERE i.id = $2`, now, id), now)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return i, ErrNotFound
 	}
@@ -223,11 +248,11 @@ func affected(tag interface{ RowsAffected() int64 }, err error) error {
 // Heartbeats and outages ---------------------------------------------------
 
 // RecordHeartbeat stores a heartbeat from the installation holding tokenHash.
-// It returns a transition when the installation's status changed.
-func (s *Store) RecordHeartbeat(ctx context.Context, tokenHash string, hb telemetry.Heartbeat, now time.Time) (*Transition, error) {
+// It returns the installation and, when its status changed, the transition.
+func (s *Store) RecordHeartbeat(ctx context.Context, tokenHash string, hb telemetry.Heartbeat, now time.Time) (uuid.UUID, *Transition, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return nil, err
+		return uuid.Nil, nil, err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
 
@@ -238,10 +263,10 @@ func (s *Store) RecordHeartbeat(ctx context.Context, tokenHash string, hb teleme
 	err = tx.QueryRow(ctx, `SELECT id, name, status, status_since FROM installations WHERE token_hash = $1 FOR UPDATE`, tokenHash).
 		Scan(&id, &name, &from, &since)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrUnknownToken
+		return uuid.Nil, nil, ErrUnknownToken
 	}
 	if err != nil {
-		return nil, err
+		return uuid.Nil, nil, err
 	}
 
 	to := StatusUp
@@ -250,7 +275,7 @@ func (s *Store) RecordHeartbeat(ctx context.Context, tokenHash string, hb teleme
 	}
 	usage, err := json.Marshal(hb.Usage)
 	if err != nil {
-		return nil, err
+		return uuid.Nil, nil, err
 	}
 	var started *time.Time
 	if !hb.StartedAt.IsZero() {
@@ -263,7 +288,7 @@ func (s *Store) RecordHeartbeat(ctx context.Context, tokenHash string, hb teleme
 		    status_since = CASE WHEN status <> $8 THEN $2 ELSE status_since END
 		WHERE id = $1`,
 		id, now, hb.Version, started, hb.DBOK, hb.DBLatency, usage, to); err != nil {
-		return nil, err
+		return uuid.Nil, nil, err
 	}
 
 	var t *Transition
@@ -273,7 +298,7 @@ func (s *Store) RecordHeartbeat(ctx context.Context, tokenHash string, hb teleme
 		case StatusDown:
 			t.Reason = "database_down"
 			if err := openIncident(ctx, tx, id, t.Reason, now); err != nil {
-				return nil, err
+				return uuid.Nil, nil, err
 			}
 		case StatusUp:
 			var start time.Time
@@ -283,7 +308,7 @@ func (s *Store) RecordHeartbeat(ctx context.Context, tokenHash string, hb teleme
 			if err == nil {
 				t.Down = now.Sub(start)
 			} else if !errors.Is(err, pgx.ErrNoRows) {
-				return nil, err
+				return uuid.Nil, nil, err
 			}
 		}
 	}
@@ -300,7 +325,7 @@ func (s *Store) RecordHeartbeat(ctx context.Context, tokenHash string, hb teleme
 		  pings_today = EXCLUDED.pings_today, sales_today = EXCLUDED.sales_today,
 		  heartbeats = usage_hourly.heartbeats + 1`,
 		id, now, u.ActivePOS, u.ActiveInventory, u.TodayPOS, u.TodayInventory, u.PingsToday, u.SalesToday); err != nil {
-		return nil, err
+		return uuid.Nil, nil, err
 	}
 
 	if len(hb.Events) > 0 {
@@ -314,10 +339,10 @@ func (s *Store) RecordHeartbeat(ctx context.Context, tokenHash string, hb teleme
 				id, e.ID, e.App, e.Kind, e.Message, max(e.Count, 1), e.Platform, e.AppVersion, e.FirstAt, e.LastAt)
 		}
 		if err := tx.SendBatch(ctx, batch).Close(); err != nil {
-			return nil, err
+			return uuid.Nil, nil, err
 		}
 	}
-	return t, tx.Commit(ctx)
+	return id, t, tx.Commit(ctx)
 }
 
 func openIncident(ctx context.Context, tx pgx.Tx, id uuid.UUID, reason string, at time.Time) error {
@@ -381,6 +406,12 @@ type Overview struct {
 		Network   int `json:"network"`
 		Exception int `json:"exception"`
 	} `json:"errors_24h"`
+	Billing struct {
+		Pro    int `json:"pro"`
+		Basic  int `json:"basic"`
+		Grace  int `json:"grace"`
+		Locked int `json:"locked"` // locked or suspended
+	} `json:"billing"`
 	Uptime30d *float64     `json:"uptime_30d"` // average over installations that have reported
 	Daily     []DayUsage   `json:"daily"`      // all installations together
 	Open      []Incident   `json:"open_incidents"`
@@ -420,6 +451,17 @@ func (s *Store) Overview(ctx context.Context, now time.Time, offsetMinutes int) 
 		}
 		if i.OpenIncident != nil {
 			o.Open = append(o.Open, *i.OpenIncident)
+		}
+		if i.Subscription.Plan == license.PlanPro {
+			o.Billing.Pro++
+		} else {
+			o.Billing.Basic++
+		}
+		switch {
+		case i.License.Locked:
+			o.Billing.Locked++
+		case i.License.Billing == license.BillingGrace:
+			o.Billing.Grace++
 		}
 	}
 	if upN > 0 {

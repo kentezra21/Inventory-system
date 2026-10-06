@@ -7,9 +7,9 @@ import '../models/auth_session.dart';
 /// 401, refreshes the token pair once and retries the request.
 class ApiClient {
   /// [plainDio] is used for token refresh and retries; tests may inject both.
-  ApiClient({required String baseUrl, required this._sessions, Dio? dio, Dio? plainDio})
-      : dio = dio ?? Dio(),
-        _plainDio = plainDio ?? Dio() {
+  ApiClient({required String baseUrl, required this._sessions, Dio? dio, Dio? plainDio, this.deviceId})
+    : dio = dio ?? Dio(),
+      _plainDio = plainDio ?? Dio() {
     this.dio.options
       ..baseUrl = '$baseUrl/api/v1'
       ..connectTimeout = const Duration(seconds: 10)
@@ -23,6 +23,10 @@ class ApiClient {
 
   final Dio dio;
   final SessionStore _sessions;
+
+  /// This install's id, sent as `X-Device-Id` so the server knows which
+  /// devices may scan.
+  final String Function()? deviceId;
   final Dio _plainDio;
 
   static const _retriedKey = 'auth_retried';
@@ -30,13 +34,16 @@ class ApiClient {
   void _onRequest(RequestOptions options, RequestInterceptorHandler handler) {
     final token = _sessions.current?.accessToken;
     if (token != null) options.headers['Authorization'] = 'Bearer $token';
+    final device = deviceId?.call();
+    if (device != null) options.headers['X-Device-Id'] = device;
     handler.next(options);
   }
 
   Future<void> _onError(DioException err, ErrorInterceptorHandler handler) async {
     final options = err.requestOptions;
     final session = _sessions.current;
-    final shouldRefresh = err.response?.statusCode == 401 &&
+    final shouldRefresh =
+        err.response?.statusCode == 401 &&
         session != null &&
         options.extra[_retriedKey] != true &&
         !options.path.startsWith('/auth/');
