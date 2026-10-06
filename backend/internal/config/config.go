@@ -19,6 +19,13 @@ type Config struct {
 	CORSOrigins       []string
 	SeedOwnerEmail    string
 	SeedOwnerPassword string
+
+	// Version is this build's version, reported to the control plane.
+	Version string
+	// ControlURL and ControlToken point this shop at the developer's control
+	// plane. Both empty means no heartbeats are sent.
+	ControlURL   string
+	ControlToken string
 }
 
 func Load() (Config, error) {
@@ -30,6 +37,9 @@ func Load() (Config, error) {
 		CORSOrigins:       splitList(getenv("CORS_ORIGINS", "*")),
 		SeedOwnerEmail:    os.Getenv("SEED_OWNER_EMAIL"),
 		SeedOwnerPassword: os.Getenv("SEED_OWNER_PASSWORD"),
+		Version:           getenv("APP_VERSION", "dev"),
+		ControlURL:        strings.TrimRight(os.Getenv("CONTROL_URL"), "/"),
+		ControlToken:      os.Getenv("CONTROL_TOKEN"),
 	}
 
 	var err error
@@ -42,6 +52,9 @@ func Load() (Config, error) {
 
 	if cfg.DatabaseURL == "" {
 		return cfg, errors.New("DATABASE_URL is required")
+	}
+	if (cfg.ControlURL == "") != (cfg.ControlToken == "") {
+		return cfg, errors.New("set both CONTROL_URL and CONTROL_TOKEN, or neither")
 	}
 	if len(cfg.JWTSecret) < 32 {
 		return cfg, errors.New("JWT_SECRET must be at least 32 characters")

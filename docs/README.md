@@ -1,6 +1,8 @@
 # Documentation
 
 - [Architecture](architecture.md): system overview, design decisions, roadmap
+- [Dukaflow Console](console.md): the developer's monitoring, uptime, usage, errors and phone alerts
+- [Minimum requirements](requirements.md): PCs, phones and servers
 
 ## Backend
 - [Setup & running](backend/setup.md)
@@ -16,5 +18,5 @@
 - [Barcode scanning](frontend/barcode.md)
 - [Inventory app](frontend/inventory-app.md)
 - [POS app](frontend/pos-app.md)
-- [Dashboard](frontend/dashboard.md) *(planned)*
+- [Dashboard](frontend/dashboard.md)
 - [Offline POS](frontend/offline.md)

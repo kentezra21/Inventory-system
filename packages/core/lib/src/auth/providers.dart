@@ -12,6 +12,7 @@ import '../api/sync_api.dart';
 import '../config.dart';
 import '../demo/demo_backend.dart';
 import '../models/auth_session.dart';
+import '../telemetry/telemetry.dart';
 import 'session_store.dart';
 
 /// Backend origin, e.g. `http://localhost:8080`. Override in tests.
@@ -28,17 +29,23 @@ final sessionStoreProvider = Provider<SessionStore>((ref) {
   return store;
 });
 
-final apiClientProvider = Provider<ApiClient>((ref) {
+final Provider<ApiClient> apiClientProvider = Provider<ApiClient>((ref) {
+  final ApiClient client;
   if (ApiConfig.demoMode) {
     final demo = DemoBackend();
-    return ApiClient(
+    client = ApiClient(
       baseUrl: 'http://demo',
       sessions: ref.watch(sessionStoreProvider),
       dio: Dio()..httpClientAdapter = demo,
       plainDio: Dio()..httpClientAdapter = demo,
     );
+  } else {
+    client = ApiClient(baseUrl: ref.watch(apiBaseUrlProvider), sessions: ref.watch(sessionStoreProvider));
   }
-  return ApiClient(baseUrl: ref.watch(apiBaseUrlProvider), sessions: ref.watch(sessionStoreProvider));
+  // Failed requests are reported to the developer console (when enabled).
+  final telemetry = ref.watch(telemetryProvider);
+  if (telemetry != null) client.dio.interceptors.add(telemetry.interceptor);
+  return client;
 });
 
 final authApiProvider = Provider<AuthApi>((ref) => AuthApi(ref.watch(apiClientProvider).dio));

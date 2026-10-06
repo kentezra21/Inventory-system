@@ -1,0 +1,413 @@
+package control
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+	"github.com/go-chi/cors"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/kentezra21/inventory-system/backend/internal/auth"
+	"github.com/kentezra21/inventory-system/backend/internal/httpx"
+	"github.com/kentezra21/inventory-system/backend/internal/telemetry"
+)
+
+type Handler struct {
+	store    *Store
+	tokens   *Tokens
+	notifier Notifier
+	limiter  *loginLimiter
+	now      func() time.Time
+}
+
+type h = httpx.HandlerFunc
+
+// NewServer builds the control plane's HTTP API.
+func NewServer(pool *pgxpool.Pool, store *Store, tokens *Tokens, notifier Notifier, corsOrigins []string) http.Handler {
+	hd := &Handler{store: store, tokens: tokens, notifier: notifier, limiter: newLoginLimiter(), now: time.Now}
+
+	r := chi.NewRouter()
+	r.Use(middleware.RequestID, middleware.RealIP, middleware.Recoverer)
+	r.Use(cors.Handler(cors.Options{
+		AllowedOrigins: corsOrigins,
+		AllowedMethods: []string{"GET", "POST", "PATCH", "DELETE", "OPTIONS"},
+		AllowedHeaders: []string{"Authorization", "Content-Type"},
+		MaxAge:         300,
+	}))
+	r.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if err := pool.Ping(ctx); err != nil {
+			_ = httpx.JSON(w, http.StatusServiceUnavailable, map[string]string{"status": "db_unavailable"})
+			return
+		}
+		_ = httpx.JSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	})
+
+	r.Route("/control/v1", func(r chi.Router) {
+		r.Method(http.MethodPost, "/auth/login", h(hd.Login))
+		// Shops' servers authenticate with their installation token.
+		r.Method(http.MethodPost, "/ingest/heartbeat", h(hd.Heartbeat))
+
+		r.Group(func(r chi.Router) {
+			r.Use(RequireDeveloper(tokens))
+			r.Method(http.MethodGet, "/me", h(hd.Me))
+			r.Method(http.MethodGet, "/overview", h(hd.Overview))
+			r.Method(http.MethodGet, "/installations", h(hd.List))
+			r.Method(http.MethodPost, "/installations", h(hd.Create))
+			r.Method(http.MethodGet, "/installations/{id}", h(hd.Get))
+			r.Method(http.MethodPatch, "/installations/{id}", h(hd.Update))
+			r.Method(http.MethodDelete, "/installations/{id}", h(hd.Delete))
+			r.Method(http.MethodPost, "/installations/{id}/token", h(hd.Rotate))
+			r.Method(http.MethodGet, "/incidents", h(hd.Incidents))
+			r.Method(http.MethodGet, "/errors", h(hd.Errors))
+			r.Method(http.MethodGet, "/alerts", h(hd.Alerts))
+			r.Method(http.MethodPost, "/alerts/test", h(hd.TestAlert))
+		})
+	})
+	return r
+}
+
+// Auth -----------------------------------------------------------------------
+
+func (hd *Handler) Login(w http.ResponseWriter, r *http.Request) error {
+	var in struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+	}
+	if err := httpx.Decode(r, &in); err != nil {
+		return err
+	}
+	key := clientIP(r)
+	now := hd.now()
+	if err := hd.limiter.check(key, now); err != nil {
+		return &httpx.Error{Status: http.StatusTooManyRequests, Code: "rate_limited",
+			Message: "too many failed sign-ins; try again in 15 minutes"}
+	}
+	d, err := hd.store.DeveloperByEmail(r.Context(), strings.TrimSpace(in.Email))
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	if err != nil || !auth.CheckPassword(d.PasswordHash, in.Password) {
+		hd.limiter.fail(key, now)
+		return httpx.Unauthorized("wrong email or password")
+	}
+	hd.limiter.reset(key)
+	tok, exp, err := hd.tokens.Issue(d.ID)
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, map[string]any{"access_token": tok, "expires_at": exp, "developer": d})
+}
+
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+func (hd *Handler) Me(w http.ResponseWriter, r *http.Request) error {
+	id, _ := developerFrom(r.Context())
+	d, err := hd.store.DeveloperByID(r.Context(), id)
+	if errors.Is(err, ErrNotFound) {
+		return httpx.Unauthorized("account no longer exists")
+	}
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, d)
+}
+
+// Ingest ---------------------------------------------------------------------
+
+func (hd *Handler) Heartbeat(w http.ResponseWriter, r *http.Request) error {
+	token := bearer(r)
+	if token == "" {
+		return httpx.Unauthorized("installation token required")
+	}
+	var hb telemetry.Heartbeat
+	if err := httpx.Decode(r, &hb); err != nil {
+		return err
+	}
+	t, err := hd.store.RecordHeartbeat(r.Context(), HashToken(token), hb, hd.now())
+	if errors.Is(err, ErrUnknownToken) {
+		return httpx.Unauthorized("unknown installation token")
+	}
+	if err != nil {
+		return err
+	}
+	if t != nil {
+		slog.Info("installation status", "installation", t.Name, "from", t.From, "to", t.To)
+		if a, ok := alertFor(*t); ok {
+			deliver(hd.notifier, a)
+		}
+	}
+	return httpx.JSON(w, http.StatusOK, map[string]any{"ok": true, "received": len(hb.Events)})
+}
+
+// Console --------------------------------------------------------------------
+
+func (hd *Handler) Overview(w http.ResponseWriter, r *http.Request) error {
+	offset, err := intParam(r, "utc_offset", 0, -14*60, 14*60)
+	if err != nil {
+		return err
+	}
+	o, err := hd.store.Overview(r.Context(), hd.now(), offset)
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, o)
+}
+
+func (hd *Handler) List(w http.ResponseWriter, r *http.Request) error {
+	items, err := hd.store.Installations(r.Context(), hd.now())
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+type installationInput struct {
+	Name    string `json:"name"`
+	Contact string `json:"contact"`
+}
+
+func (in *installationInput) normalize() error {
+	in.Name, in.Contact = strings.TrimSpace(in.Name), strings.TrimSpace(in.Contact)
+	if in.Name == "" || len(in.Name) > 120 {
+		return httpx.BadRequest("name is required (up to 120 characters)")
+	}
+	if len(in.Contact) > 200 {
+		return httpx.BadRequest("contact is too long")
+	}
+	return nil
+}
+
+// Create registers a shop's server and returns its token, once.
+func (hd *Handler) Create(w http.ResponseWriter, r *http.Request) error {
+	var in installationInput
+	if err := httpx.Decode(r, &in); err != nil {
+		return err
+	}
+	if err := in.normalize(); err != nil {
+		return err
+	}
+	token, hash, err := NewInstallationToken()
+	if err != nil {
+		return err
+	}
+	id, err := hd.store.CreateInstallation(r.Context(), in.Name, in.Contact, hash)
+	if err != nil {
+		return err
+	}
+	inst, err := hd.store.Installation(r.Context(), id, hd.now())
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusCreated, map[string]any{"installation": inst, "token": token})
+}
+
+func (hd *Handler) Get(w http.ResponseWriter, r *http.Request) error {
+	id, err := idParam(r)
+	if err != nil {
+		return err
+	}
+	offset, err := intParam(r, "utc_offset", 0, -14*60, 14*60)
+	if err != nil {
+		return err
+	}
+	now := hd.now()
+	ctx := r.Context()
+	inst, err := hd.store.Installation(ctx, id, now)
+	if errors.Is(err, ErrNotFound) {
+		return httpx.NotFound("installation not found")
+	}
+	if err != nil {
+		return err
+	}
+	up, err := hd.store.Uptime(ctx, id, now)
+	if err != nil {
+		return err
+	}
+	daily, err := hd.store.DailyUsage(ctx, &id, 30, offset, now)
+	if err != nil {
+		return err
+	}
+	incidents, err := hd.store.Incidents(ctx, &id, 20, now)
+	if err != nil {
+		return err
+	}
+	errs, err := hd.store.ErrorGroups(ctx, ErrorFilter{InstallationID: &id, Days: 7, Limit: 20}, now)
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, map[string]any{
+		"installation": inst, "uptime": up, "daily": daily, "incidents": incidents, "errors": errs,
+	})
+}
+
+func (hd *Handler) Update(w http.ResponseWriter, r *http.Request) error {
+	id, err := idParam(r)
+	if err != nil {
+		return err
+	}
+	var in installationInput
+	if err := httpx.Decode(r, &in); err != nil {
+		return err
+	}
+	if err := in.normalize(); err != nil {
+		return err
+	}
+	if err := hd.store.UpdateInstallation(r.Context(), id, in.Name, in.Contact); errors.Is(err, ErrNotFound) {
+		return httpx.NotFound("installation not found")
+	} else if err != nil {
+		return err
+	}
+	inst, err := hd.store.Installation(r.Context(), id, hd.now())
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, inst)
+}
+
+func (hd *Handler) Delete(w http.ResponseWriter, r *http.Request) error {
+	id, err := idParam(r)
+	if err != nil {
+		return err
+	}
+	if err := hd.store.DeleteInstallation(r.Context(), id); errors.Is(err, ErrNotFound) {
+		return httpx.NotFound("installation not found")
+	} else if err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+// Rotate issues a new token; the old one stops working at once.
+func (hd *Handler) Rotate(w http.ResponseWriter, r *http.Request) error {
+	id, err := idParam(r)
+	if err != nil {
+		return err
+	}
+	token, hash, err := NewInstallationToken()
+	if err != nil {
+		return err
+	}
+	if err := hd.store.RotateToken(r.Context(), id, hash); errors.Is(err, ErrNotFound) {
+		return httpx.NotFound("installation not found")
+	} else if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, map[string]string{"token": token})
+}
+
+func (hd *Handler) Incidents(w http.ResponseWriter, r *http.Request) error {
+	id, err := optionalID(r, "installation_id")
+	if err != nil {
+		return err
+	}
+	limit, err := intParam(r, "limit", 50, 1, 500)
+	if err != nil {
+		return err
+	}
+	items, err := hd.store.Incidents(r.Context(), id, limit, hd.now())
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (hd *Handler) Errors(w http.ResponseWriter, r *http.Request) error {
+	id, err := optionalID(r, "installation_id")
+	if err != nil {
+		return err
+	}
+	days, err := intParam(r, "days", 7, 1, 120)
+	if err != nil {
+		return err
+	}
+	limit, err := intParam(r, "limit", 100, 1, 500)
+	if err != nil {
+		return err
+	}
+	q := r.URL.Query()
+	f := ErrorFilter{InstallationID: id, Kind: q.Get("kind"), App: q.Get("app"), Days: days, Limit: limit}
+	if f.Kind != "" && !telemetry.Kind(f.Kind).Valid() {
+		return httpx.BadRequest(`kind must be "network_error" or "exception"`)
+	}
+	if f.App != "" && !telemetry.App(f.App).Valid() {
+		return httpx.BadRequest(`app must be "pos" or "inventory"`)
+	}
+	items, err := hd.store.ErrorGroups(r.Context(), f, hd.now())
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (hd *Handler) Alerts(w http.ResponseWriter, r *http.Request) error {
+	d := hd.notifier.Describe()
+	return httpx.JSON(w, http.StatusOK, map[string]any{"configured": d != "", "channel": d})
+}
+
+func (hd *Handler) TestAlert(w http.ResponseWriter, r *http.Request) error {
+	if hd.notifier.Describe() == "" {
+		return httpx.BadRequest("no notification channel is set up; set CONTROL_NTFY_URL on the control plane")
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	err := hd.notifier.Send(ctx, Alert{
+		Title: "Dukaflow test alert", Priority: 3, Tags: "bell",
+		Body: "Alerts from your control plane reach this phone.",
+	})
+	if err != nil {
+		return &httpx.Error{Status: http.StatusBadGateway, Code: "notify_failed", Message: "couldn't send: " + err.Error()}
+	}
+	return httpx.JSON(w, http.StatusOK, map[string]bool{"sent": true})
+}
+
+// Params -----------------------------------------------------------------------
+
+func idParam(r *http.Request) (uuid.UUID, error) {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		return id, httpx.BadRequest("invalid id")
+	}
+	return id, nil
+}
+
+func optionalID(r *http.Request, name string) (*uuid.UUID, error) {
+	raw := r.URL.Query().Get(name)
+	if raw == "" {
+		return nil, nil
+	}
+	id, err := uuid.Parse(raw)
+	if err != nil {
+		return nil, httpx.BadRequest("invalid " + name)
+	}
+	return &id, nil
+}
+
+func intParam(r *http.Request, name string, fallback, lo, hi int) (int, error) {
+	raw := r.URL.Query().Get(name)
+	if raw == "" {
+		return fallback, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < lo || n > hi {
+		return 0, httpx.BadRequest(name + " must be between " + strconv.Itoa(lo) + " and " + strconv.Itoa(hi))
+	}
+	return n, nil
+}

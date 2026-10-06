@@ -1,6 +1,6 @@
 {
-    "name": "inventory_system",
-    "short_name": "inventory_system",
+    "name": "Dukaflow Inventory",
+    "short_name": "Dukaflow",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",

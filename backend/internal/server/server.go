@@ -21,6 +21,7 @@ import (
 	"github.com/kentezra21/inventory-system/backend/internal/offline"
 	"github.com/kentezra21/inventory-system/backend/internal/products"
 	"github.com/kentezra21/inventory-system/backend/internal/sales"
+	"github.com/kentezra21/inventory-system/backend/internal/telemetry"
 )
 
 type h = httpx.HandlerFunc
@@ -42,6 +43,11 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool) http.Handle
 	salesH := sales.NewHandler(salesStore)
 	syncH := offline.NewHandler(productStore, salesStore, bus)
 	eventsH := events.NewHandler(hub)
+	telemetryStore := telemetry.NewStore(pool)
+	telemetryH := telemetry.NewHandler(telemetryStore)
+	if cfg.ControlURL != "" {
+		go telemetry.NewReporter(cfg.ControlURL, cfg.ControlToken, cfg.Version, pool, telemetryStore).Run(ctx)
+	}
 
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID, middleware.RealIP, requestLogger, middleware.Recoverer)
@@ -81,6 +87,8 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool) http.Handle
 		r.Group(func(r chi.Router) {
 			r.Use(auth.Authenticate(tokens))
 			r.Method(http.MethodGet, "/me", h(authH.Me))
+			// Usage pings and error reports from the apps.
+			r.Method(http.MethodPost, "/telemetry", h(telemetryH.Report))
 
 			// Every signed-in role can read the catalog and resolve barcodes.
 			r.Method(http.MethodGet, "/products", h(productH.List))

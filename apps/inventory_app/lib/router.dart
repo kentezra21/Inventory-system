@@ -40,7 +40,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/login',
         builder: (_, _) => const LoginPage(
-          appName: 'Inventory',
+          appName: 'Dukaflow Inventory',
           tagline: 'Know exactly what’s on your shelves.',
           highlights: [
             (Icons.qr_code_scanner, 'Scan barcodes with a scanner or camera'),

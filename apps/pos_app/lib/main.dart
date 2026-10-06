@@ -5,7 +5,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'router.dart';
 
 void main() {
-  runApp(const ProviderScope(child: PosApp()));
+  WidgetsFlutterBinding.ensureInitialized();
+  final container = ProviderContainer(overrides: [clientAppProvider.overrideWithValue(ClientApp.pos)]);
+  // Network failures and crashes go to the developer console via the shop's server.
+  container.read(telemetryProvider)
+    ?..captureErrors()
+    ..start();
+  runApp(UncontrolledProviderScope(container: container, child: const PosApp()));
 }
 
 class PosApp extends ConsumerWidget {
@@ -14,7 +20,7 @@ class PosApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     return MaterialApp.router(
-      title: 'POS',
+      title: 'Dukaflow POS',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light,
       darkTheme: AppTheme.dark,

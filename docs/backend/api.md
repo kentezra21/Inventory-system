@@ -18,6 +18,7 @@ The full contract is [`backend/api/openapi.yaml`](../../backend/api/openapi.yaml
 | `POST /api/v1/auth/login` | public | Email + password → tokens |
 | `POST /api/v1/auth/refresh` | public | Rotate refresh token → new tokens |
 | `GET /api/v1/me` | any | Current user |
+| `POST /api/v1/telemetry` | any | App usage ping and error reports, forwarded to the developer console ([console.md](../console.md)) |
 | `GET /api/v1/products?q=&limit=&offset=` | any | List/search (name contains, exact SKU, exact barcode) |
 | `GET /api/v1/products/by-barcode/{code}` | any | **Resolve a scan** (404 if unknown) |
 | `GET /api/v1/products/{id}` | any | Get one |

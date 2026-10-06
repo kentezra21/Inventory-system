@@ -35,6 +35,9 @@ class DemoBackend implements HttpClientAdapter {
   final _products = <String, Map<String, dynamic>>{};
   final _barcodes = <String, String>{}; // barcode → product id
   final _movements = <Map<String, dynamic>>[]; // oldest first
+  /// Reports the apps sent to POST /telemetry, newest last (for tests).
+  final telemetryReports = <Map<String, dynamic>>[];
+
   final _sales = <Map<String, dynamic>>[]; // oldest first; created_at kept as DateTime
   var _receiptNo = 1000;
   final _rng = Random();
@@ -74,6 +77,10 @@ class DemoBackend implements HttpClientAdapter {
     if (role == null) return _error(401, 'unauthorized', 'missing or invalid token');
 
     if (method == 'GET' && path == '/me') return _json(200, _user(role));
+    if (method == 'POST' && path == '/telemetry') {
+      telemetryReports.add(body);
+      return _json(202, {'accepted': ((body['events'] as List?) ?? const []).length});
+    }
 
     if (path == '/events/stream' || path == '/events/token') {
       if (role == 'stock_clerk' || role == 'cashier') return _forbidden();

@@ -28,6 +28,7 @@ export 'src/models/stock.dart';
 export 'src/models/user.dart';
 export 'src/money.dart';
 export 'src/quantity.dart';
+export 'src/telemetry/telemetry.dart';
 export 'src/ui/app_theme.dart';
 export 'src/ui/login_page.dart';
 export 'src/ui/product_avatar.dart';
