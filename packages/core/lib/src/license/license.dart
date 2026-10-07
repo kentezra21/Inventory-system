@@ -23,10 +23,10 @@ enum Billing {
   locked,
   suspended,
 
-  /// Connected to Dukaflow but not activated with a sign-up code yet.
+  /// Connected to NK Flow but not activated with a sign-up code yet.
   notActivated,
 
-  /// The shop's server hasn't reached Dukaflow for a month.
+  /// The shop's server hasn't reached NK Flow for a month.
   offline;
 
   static Billing parse(Object? v) => switch (v) {
@@ -90,7 +90,7 @@ class LicenseInfo {
   final String plan;
   final Map<String, bool> features;
 
-  /// Feature labels, for "X is part of Dukaflow Pro".
+  /// Feature labels, for "X is part of NK Flow Pro".
   final Map<String, String> labels;
   final Billing billing;
 
@@ -120,9 +120,9 @@ class LicenseInfo {
 
   String label(String feature) => labels[feature] ?? feature;
   String get planName => switch (plan) {
-    'pro' => 'Dukaflow Pro',
-    'basic' => 'Dukaflow Basic',
-    _ => 'Dukaflow',
+    'pro' => 'NK Flow Pro',
+    'basic' => 'NK Flow Basic',
+    _ => 'NK Flow',
   };
 }
 
@@ -182,7 +182,7 @@ class LicenseApi {
     return ActivationStatus.fromJson(res.data!);
   });
 
-  /// Activates the shop with the sign-up code from Dukaflow (owners and admins).
+  /// Activates the shop with the sign-up code from NK Flow (owners and admins).
   Future<ActivationStatus> activate(String code) => _call(() async {
     final res = await _dio.post<Map<String, dynamic>>('/activation', data: {'code': code.trim()});
     return ActivationStatus.fromJson(res.data!);
@@ -197,7 +197,7 @@ class LicenseApi {
   }
 }
 
-/// How the shop's server is connected to Dukaflow.
+/// How the shop's server is connected to NK Flow.
 class ActivationStatus {
   const ActivationStatus({required this.state, this.shopName = '', this.activatedAt, this.manual = false});
 

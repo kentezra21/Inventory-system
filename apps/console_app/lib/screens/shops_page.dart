@@ -277,8 +277,8 @@ class _AddShopDialogState extends ConsumerState<_AddShopDialog> {
 
 /// The message to send a shop's owner with their sign-up code.
 String signupMessage(String shopName, NewSignupCode code) =>
-    'Your Dukaflow sign-up code for $shopName is ${code.code}\n'
-    'Sign in to the Dukaflow Inventory app as the owner and enter it when asked. '
+    'Your NK Flow sign-up code for $shopName is ${code.code}\n'
+    'Sign in to the NK Flow Inventory app as the owner and enter it when asked. '
     'It works once, until ${day(code.expiresAt.toLocal())}.';
 
 /// Shows a new sign-up code, once, with how the shop uses it.
@@ -348,9 +348,9 @@ class SignupCodeReveal extends StatelessWidget {
         Text('At the shop', style: theme.textTheme.titleSmall),
         const SizedBox(height: 6),
         for (final (i, step) in [
-          'Install and start Dukaflow on the shop’s computer.',
+          'Install and start NK Flow on the shop’s computer.',
           'Sign in to the Inventory app as the owner.',
-          'Enter the code under “Activate Dukaflow”. The shop shows as up here within a minute.',
+          'Enter the code under “Activate NK Flow”. The shop shows as up here within a minute.',
         ].indexed)
           Padding(
             padding: const EdgeInsets.only(bottom: 4),

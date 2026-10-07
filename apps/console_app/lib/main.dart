@@ -8,14 +8,14 @@ void main() {
   runApp(const ProviderScope(child: ConsoleApp()));
 }
 
-/// Dukaflow Console: the developer's view of every shop running Dukaflow.
+/// NK Flow Console: the developer's view of every shop running NK Flow.
 class ConsoleApp extends ConsumerWidget {
   const ConsoleApp({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     return MaterialApp.router(
-      title: 'Dukaflow Console',
+      title: 'NK Flow Console',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light,
       darkTheme: AppTheme.dark,

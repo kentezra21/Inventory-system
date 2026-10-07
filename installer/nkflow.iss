@@ -1,9 +1,9 @@
-; Dukaflow shop installer (Inno Setup 6). Built by build-installer.ps1, which
+; NK Flow shop installer (Inno Setup 6). Built by build-installer.ps1, which
 ; prepares out\payload and passes the version and control plane address:
-;   ISCC.exe /DAppVersion=1.2.0 /DControlUrl=https://console.example.com dukaflow.iss
+;   ISCC.exe /DAppVersion=1.2.0 /DControlUrl=https://console.example.com nkflow.iss
 ;
 ; Silent install for a technician:
-;   DukaflowSetup.exe /VERYSILENT /OWNERNAME="Jane Wanjiku" /OWNEREMAIL=jane@shop.co.ke /OWNERPASSWORD=...
+;   NKFlowSetup.exe /VERYSILENT /OWNERNAME="Jane Wanjiku" /OWNEREMAIL=jane@shop.co.ke /OWNERPASSWORD=...
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -14,11 +14,11 @@
 
 [Setup]
 AppId={{6B0E9C2A-4D7F-4E55-9B8E-2C1D5A7F3E10}
-AppName=Dukaflow
+AppName=NK Flow
 AppVersion={#AppVersion}
-AppVerName=Dukaflow {#AppVersion}
-AppPublisher=Dukaflow
-DefaultDirName={autopf}\Dukaflow
+AppVerName=NK Flow {#AppVersion}
+AppPublisher=NK Flow
+DefaultDirName={autopf}\NK Flow
 DisableProgramGroupPage=yes
 DisableDirPage=auto
 PrivilegesRequired=admin
@@ -26,10 +26,10 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
 OutputDir=out
-OutputBaseFilename=DukaflowSetup-{#AppVersion}
+OutputBaseFilename=NKFlowSetup-{#AppVersion}
 SetupIconFile=out\payload\icons\inventory.ico
 UninstallDisplayIcon={app}\icons\inventory.ico
-UninstallDisplayName=Dukaflow
+UninstallDisplayName=NK Flow
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
@@ -39,7 +39,7 @@ CloseApplications=no
 Source: "out\payload\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Run]
-Filename: "{commondesktop}\Dukaflow Inventory.lnk"; Description: "Open Dukaflow Inventory to sign in and activate the shop"; \
+Filename: "{commondesktop}\NK Flow Inventory.lnk"; Description: "Open NK Flow Inventory to sign in and activate the shop"; \
   Flags: postinstall shellexec nowait skipifsilent skipifdoesntexist
 
 [Code]
@@ -48,21 +48,21 @@ var
 
 function DataDir(): String;
 begin
-  Result := ExpandConstant('{commonappdata}\Dukaflow');
+  Result := ExpandConstant('{commonappdata}\NKFlow');
 end;
 
 { A shop installed before keeps its owner and data: only new installs ask. }
 function IsFreshInstall(): Boolean;
 begin
-  Result := not FileExists(DataDir() + '\dukaflow.env');
+  Result := not FileExists(DataDir() + '\nkflow.env');
 end;
 
 procedure InitializeWizard();
 begin
   OwnerPage := CreateInputQueryPage(wpSelectDir,
-    'Shop owner', 'Who will manage this shop in Dukaflow?',
-    'The owner signs in to Dukaflow Inventory with this email and password, and activates the shop with the ' +
-    'sign-up code from Dukaflow. Choose a password of at least 8 characters.');
+    'Shop owner', 'Who will manage this shop in NK Flow?',
+    'The owner signs in to NK Flow Inventory with this email and password, and activates the shop with the ' +
+    'sign-up code from NK Flow. Choose a password of at least 8 characters.');
   OwnerPage.Add('Owner''s name:', False);
   OwnerPage.Add('Email:', False);
   OwnerPage.Add('Password:', True);
@@ -99,7 +99,7 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Code: Integer;
 begin
-  Exec(ExpandConstant('{sys}\sc.exe'), 'stop Dukaflow', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Exec(ExpandConstant('{sys}\sc.exe'), 'stop NKFlow', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Sleep(2000);
   Result := '';
 end;
@@ -131,7 +131,7 @@ begin
     Args := Args + ' -OwnerFile "' + OwnerFile + '"';
   end;
   if not PowerShell(ExpandConstant('{app}\scripts\setup-shop.ps1'), Args, Code) or (Code <> 0) then begin
-    MsgBox('Dukaflow was copied, but setting up the shop server failed.' + #13#10 + #13#10 +
+    MsgBox('NK Flow was copied, but setting up the shop server failed.' + #13#10 + #13#10 +
       'See ' + DataDir() + '\logs\setup.log, then run this installer again to retry.', mbError, MB_OK);
   end;
 end;

@@ -1,20 +1,20 @@
 <#
 .SYNOPSIS
-  Sets up Dukaflow on the shop's computer. The installer runs it (as
+  Sets up NK Flow on the shop's computer. The installer runs it (as
   administrator) after copying the files; running it again repairs or
   upgrades an installation and keeps the shop's data.
 
 .DESCRIPTION
   1. Creates the shop's database (its own PostgreSQL, port 5433, reachable
-     only from this computer) and runs it as the Windows service DukaflowDB.
-  2. Writes the server's settings to C:\ProgramData\Dukaflow\dukaflow.env,
+     only from this computer) and runs it as the Windows service NKFlowDB.
+  2. Writes the server's settings to C:\ProgramData\NKFlow\nkflow.env,
      readable only by administrators and Windows itself.
-  3. Runs the Dukaflow server as the Windows service "Dukaflow", started with
+  3. Runs the NK Flow server as the Windows service "NKFlow", started with
      Windows and restarted if it stops.
   4. Lets phones and tablets on the shop's network reach it (firewall rule,
      private networks only).
   5. Backs the database up every night (14 days kept).
-  6. Adds "Dukaflow POS" and "Dukaflow Inventory" to the desktop and Start menu.
+  6. Adds "NK Flow POS" and "NK Flow Inventory" to the desktop and Start menu.
 #>
 param(
     [Parameter(Mandatory)] [string]$InstallDir,
@@ -26,7 +26,7 @@ param(
     [string]$OwnerFile = '',
     [string]$ControlUrl = '',
     [int]$Port = 8080,
-    [string]$DataDir = (Join-Path $env:ProgramData 'Dukaflow')
+    [string]$DataDir = (Join-Path $env:ProgramData 'NKFlow')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -57,28 +57,28 @@ function Native([string]$exe, [string[]]$arguments) {
 }
 
 $pg = Join-Path $InstallDir 'pgsql\bin'
-$server = Join-Path $InstallDir 'server\dukaflow-server.exe'
-$envFile = Join-Path $DataDir 'dukaflow.env'
+$server = Join-Path $InstallDir 'server\nkflow-server.exe'
+$envFile = Join-Path $DataDir 'nkflow.env'
 $pgData = Join-Path $DataDir 'pgdata'
 $dbPort = 5433
-if (-not (Test-Path $server)) { Fail "The Dukaflow server isn't in $InstallDir." }
+if (-not (Test-Path $server)) { Fail "The NK Flow server isn't in $InstallDir." }
 
 # 1. Database -----------------------------------------------------------------
-$dbService = Get-Service -Name 'DukaflowDB' -ErrorAction SilentlyContinue
+$dbService = Get-Service -Name 'NKFlowDB' -ErrorAction SilentlyContinue
 if (-not (Test-Path (Join-Path $pgData 'PG_VERSION'))) {
     Step 'Creating the shop database'
     $dbPassword = Secret 24
-    $pwFile = Join-Path $env:TEMP "dukaflow-pw-$PID.txt"
+    $pwFile = Join-Path $env:TEMP "nkflow-pw-$PID.txt"
     Set-Content -Path $pwFile -Value $dbPassword -NoNewline -Encoding ascii
     New-Item -ItemType Directory -Force -Path $pgData | Out-Null
-    $code = Native (Join-Path $pg 'initdb.exe') @('-D', $pgData, '-U', 'dukaflow', "--pwfile=$pwFile", '-E', 'UTF8',
+    $code = Native (Join-Path $pg 'initdb.exe') @('-D', $pgData, '-U', 'nkflow', "--pwfile=$pwFile", '-E', 'UTF8',
         '--locale=C', '--auth-local=scram-sha-256', '--auth-host=scram-sha-256')
     Remove-Item $pwFile -Force
     if ($code -ne 0) { Fail 'Creating the database failed (see above).' }
     # Only this computer, on its own port, so it never clashes with another PostgreSQL.
     Add-Content -Path (Join-Path $pgData 'postgresql.conf') -Encoding ascii -Value @"
 
-# Dukaflow
+# NK Flow
 port = $dbPort
 listen_addresses = 'localhost'
 max_connections = 50
@@ -92,10 +92,10 @@ shared_buffers = 128MB
 Native 'icacls.exe' @($pgData, '/grant', '*S-1-5-20:(OI)(CI)F', '/T', '/Q') | Out-Null
 if (-not $dbService) {
     Step 'Registering the database service'
-    if ((Native (Join-Path $pg 'pg_ctl.exe') @('register', '-N', 'DukaflowDB', '-D', $pgData, '-S', 'auto',
+    if ((Native (Join-Path $pg 'pg_ctl.exe') @('register', '-N', 'NKFlowDB', '-D', $pgData, '-S', 'auto',
             '-U', 'NT AUTHORITY\NetworkService')) -ne 0) { Fail 'Could not register the database service.' }
 }
-Start-Service DukaflowDB
+Start-Service NKFlowDB
 $deadline = (Get-Date).AddSeconds(60)
 do {
     Start-Sleep -Seconds 1
@@ -113,7 +113,7 @@ if (Test-Path $envFile) {
     if (-not $dbPassword) { Fail "The database exists but $envFile is missing. Restore it from a backup, or remove $pgData to start afresh." }
     Step 'Writing the server settings'
     $env:PGPASSWORD = $dbPassword
-    Native (Join-Path $pg 'createdb.exe') @('-h', 'localhost', '-p', "$dbPort", '-U', 'dukaflow', 'dukaflow') | Out-Null
+    Native (Join-Path $pg 'createdb.exe') @('-h', 'localhost', '-p', "$dbPort", '-U', 'nkflow', 'nkflow') | Out-Null
     Remove-Item Env:\PGPASSWORD
     $chosen = $Port
     while (-not (PortFree $chosen) -and $chosen -lt $Port + 20) { $chosen++ }
@@ -121,10 +121,10 @@ if (Test-Path $envFile) {
     if ($chosen -ne $Port) { Write-Host "    Port $Port is taken; using $chosen." }
     $Port = $chosen
     $lines = @(
-        '# Dukaflow server settings. Restart the "Dukaflow" service after changing them.',
+        '# NK Flow server settings. Restart the "NKFlow" service after changing them.',
         'APP_ENV=production',
         "HTTP_ADDR=:$Port",
-        "DATABASE_URL=postgres://dukaflow:$dbPassword@localhost:$dbPort/dukaflow?sslmode=disable",
+        "DATABASE_URL=postgres://nkflow:$dbPassword@localhost:$dbPort/nkflow?sslmode=disable",
         "JWT_SECRET=$(Secret 48)",
         "WEB_DIR=$(Join-Path $InstallDir 'web')",
         "LOG_FILE=$(Join-Path $DataDir 'logs\server.log')",
@@ -142,19 +142,19 @@ Native 'icacls.exe' @($envFile, '/inheritance:r', '/grant:r', '*S-1-5-32-544:F',
 
 # 3. Server service -----------------------------------------------------------
 $binPath = "`"$server`" -config `"$envFile`""
-if (Get-Service -Name 'Dukaflow' -ErrorAction SilentlyContinue) {
-    Step 'Updating the Dukaflow service'
-    Stop-Service Dukaflow -Force -ErrorAction SilentlyContinue
-    Native 'sc.exe' @('config', 'Dukaflow', 'binPath=', $binPath, 'start=', 'auto', 'depend=', 'DukaflowDB') | Out-Null
+if (Get-Service -Name 'NKFlow' -ErrorAction SilentlyContinue) {
+    Step 'Updating the NK Flow service'
+    Stop-Service NKFlow -Force -ErrorAction SilentlyContinue
+    Native 'sc.exe' @('config', 'NKFlow', 'binPath=', $binPath, 'start=', 'auto', 'depend=', 'NKFlowDB') | Out-Null
 } else {
-    Step 'Registering the Dukaflow service'
-    if ((Native 'sc.exe' @('create', 'Dukaflow', 'binPath=', $binPath, 'start=', 'auto', 'depend=', 'DukaflowDB',
-            'DisplayName=', 'Dukaflow shop server')) -ne 0) { Fail 'Could not register the Dukaflow service.' }
-    Native 'sc.exe' @('description', 'Dukaflow', 'Runs the shop''s Dukaflow server: the till, stock and the dashboard.') | Out-Null
+    Step 'Registering the NK Flow service'
+    if ((Native 'sc.exe' @('create', 'NKFlow', 'binPath=', $binPath, 'start=', 'auto', 'depend=', 'NKFlowDB',
+            'DisplayName=', 'NK Flow shop server')) -ne 0) { Fail 'Could not register the NK Flow service.' }
+    Native 'sc.exe' @('description', 'NKFlow', 'Runs the shop''s NK Flow server: the till, stock and the dashboard.') | Out-Null
 }
 # Restart it if it ever stops on its own.
-Native 'sc.exe' @('failure', 'Dukaflow', 'reset=', '86400', 'actions=', 'restart/5000/restart/10000/restart/60000') | Out-Null
-Start-Service Dukaflow
+Native 'sc.exe' @('failure', 'NKFlow', 'reset=', '86400', 'actions=', 'restart/5000/restart/10000/restart/60000') | Out-Null
+Start-Service NKFlow
 
 Step 'Waiting for the server'
 $deadline = (Get-Date).AddSeconds(90)
@@ -171,8 +171,8 @@ Set-Content -Path $envFile -Value $settings -Encoding ascii
 
 # 4. Network ------------------------------------------------------------------
 Step 'Letting phones on the shop network connect'
-Get-NetFirewallRule -DisplayName 'Dukaflow' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
-New-NetFirewallRule -DisplayName 'Dukaflow' -Description 'Phones and tablets on the shop network reach the Dukaflow server.' `
+Get-NetFirewallRule -DisplayName 'NK Flow' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+New-NetFirewallRule -DisplayName 'NK Flow' -Description 'Phones and tablets on the shop network reach the NK Flow server.' `
     -Direction Inbound -Protocol TCP -LocalPort $Port -Profile Private, Domain -Action Allow | Out-Null
 
 # 5. Nightly backup -----------------------------------------------------------
@@ -182,7 +182,7 @@ $action = New-ScheduledTaskAction -Execute 'powershell.exe' `
     -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$backup`" -InstallDir `"$InstallDir`" -DataDir `"$DataDir`""
 $trigger = New-ScheduledTaskTrigger -Daily -At '23:30'
 $settingsTask = New-ScheduledTaskSettingsSet -StartWhenAvailable -DontStopIfGoingOnBatteries -AllowStartIfOnBatteries
-Register-ScheduledTask -TaskName 'Dukaflow backup' -Action $action -Trigger $trigger -Settings $settingsTask `
+Register-ScheduledTask -TaskName 'NK Flow backup' -Action $action -Trigger $trigger -Settings $settingsTask `
     -User 'SYSTEM' -RunLevel Highest -Force | Out-Null
 
 # 6. Shortcuts ----------------------------------------------------------------
@@ -190,9 +190,9 @@ Step 'Adding shortcuts'
 $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") |
     Where-Object { Test-Path $_ } | Select-Object -First 1
 $shell = New-Object -ComObject WScript.Shell
-$menu = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Dukaflow'
+$menu = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\NK Flow'
 New-Item -ItemType Directory -Force -Path $menu | Out-Null
-foreach ($app in @(@{ Name = 'Dukaflow POS'; Path = 'pos'; Icon = 'pos.ico' }, @{ Name = 'Dukaflow Inventory'; Path = 'inventory'; Icon = 'inventory.ico' })) {
+foreach ($app in @(@{ Name = 'NK Flow POS'; Path = 'pos'; Icon = 'pos.ico' }, @{ Name = 'NK Flow Inventory'; Path = 'inventory'; Icon = 'inventory.ico' })) {
     $url = "http://localhost:$Port/$($app.Path)/"
     foreach ($folder in @([Environment]::GetFolderPath('CommonDesktopDirectory'), $menu)) {
         $link = $shell.CreateShortcut((Join-Path $folder "$($app.Name).lnk"))
@@ -211,6 +211,6 @@ foreach ($app in @(@{ Name = 'Dukaflow POS'; Path = 'pos'; Icon = 'pos.ico' }, @
 }
 
 Write-Host ''
-Write-Host "Dukaflow is installed. The server is at http://localhost:$Port/"
+Write-Host "NK Flow is installed. The server is at http://localhost:$Port/"
 Stop-Transcript | Out-Null
 exit 0

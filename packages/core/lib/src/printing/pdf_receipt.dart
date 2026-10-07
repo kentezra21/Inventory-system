@@ -18,7 +18,7 @@ Future<Uint8List> receiptPdf(List<ReceiptLine> lines, {int paperMm = 80, String 
   final size = (width - 2 * margin) / (columns * 0.6);
   final regular = pw.Font.courier();
   final bold = pw.Font.courierBold();
-  final doc = pw.Document(title: title, creator: 'Dukaflow');
+  final doc = pw.Document(title: title, creator: 'NK Flow');
   doc.addPage(
     pw.Page(
       pageFormat: PdfPageFormat(width, double.infinity, marginAll: margin),

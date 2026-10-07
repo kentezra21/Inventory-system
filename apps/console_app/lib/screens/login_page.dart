@@ -76,7 +76,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                             child: AppLogo(icon: Icons.monitor_heart_outlined, size: 44),
                           ),
                           const SizedBox(height: 20),
-                          Text('Dukaflow Console', style: theme.textTheme.headlineSmall),
+                          Text('NK Flow Console', style: theme.textTheme.headlineSmall),
                           const SizedBox(height: 4),
                           Text(
                             'Every shop’s health, usage and errors in one place.',

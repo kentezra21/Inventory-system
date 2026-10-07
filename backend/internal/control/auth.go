@@ -21,7 +21,7 @@ import (
 // Developer sessions are signed with the control plane's own secret and
 // audience, so a shop's tokens can never open the console.
 const (
-	issuer   = "dukaflow-control"
+	issuer   = "nkflow-control"
 	audience = "developer"
 )
 

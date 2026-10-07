@@ -85,7 +85,7 @@ class DemoBackend implements HttpClientAdapter {
   bool get _pro => plan != 'basic';
 
   ResponseBody _proOnly(String label) =>
-      _error(403, 'plan_feature', '$label is part of Dukaflow Pro. Call or WhatsApp 0712 345 678.');
+      _error(403, 'plan_feature', '$label is part of NK Flow Pro. Call or WhatsApp 0712 345 678.');
   final _products = <String, Map<String, dynamic>>{};
   final _barcodes = <String, String>{}; // barcode → product id
   final _movements = <Map<String, dynamic>>[]; // oldest first
@@ -137,7 +137,7 @@ class DemoBackend implements HttpClientAdapter {
         if (role != 'owner' && role != 'admin') return _forbidden();
         final code = (body['code'] ?? '').toString().toUpperCase().replaceAll(RegExp('[^A-Z0-9]'), '');
         if (code.length != 12 || code == 'AAAAAAAAAAAA') {
-          return _error(400, 'invalid_code', 'That sign-up code isn’t right. Check it, or ask Dukaflow for a new one.');
+          return _error(400, 'invalid_code', 'That sign-up code isn’t right. Check it, or ask NK Flow for a new one.');
         }
         billing = 'active';
       }
@@ -178,7 +178,7 @@ class DemoBackend implements HttpClientAdapter {
     }
     final locked = billing != 'active' && billing != 'grace';
     if (locked && ((method == 'POST' && path == '/sales') || segments.firstOrNull == 'reports')) {
-      return _error(402, 'subscription_locked', "This shop's Dukaflow subscription has expired. Call 0712 345 678.");
+      return _error(402, 'subscription_locked', "This shop's NK Flow subscription has expired. Call 0712 345 678.");
     }
     if (method == 'POST' && path == '/telemetry') {
       telemetryReports.add(body);
@@ -271,7 +271,7 @@ class DemoBackend implements HttpClientAdapter {
         case ('GET', 1):
           final from = DateTime.tryParse(q['from'] ?? '');
           if (!_pro && from != null && from.isBefore(DateTime.now().subtract(const Duration(hours: 48)))) {
-            return _error(403, 'plan_feature', 'Older receipts are kept in the receipt archive, part of Dukaflow Pro.');
+            return _error(403, 'plan_feature', 'Older receipts are kept in the receipt archive, part of NK Flow Pro.');
           }
           final search = (q['q'] ?? '').trim().replaceFirst('#', '').toLowerCase();
           final phone = search.replaceAll(RegExp(r'[^0-9+]'), '');

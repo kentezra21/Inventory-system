@@ -21,7 +21,7 @@ typedef PrinterChoice = ({String name, String address, bool isDefault});
 class PrinterTransports {
   const PrinterTransports();
 
-  static const _bluetooth = MethodChannel('dukaflow/bluetooth_printer');
+  static const _bluetooth = MethodChannel('nkflow/bluetooth_printer');
 
   /// Sends ESC/POS to a printer on the network, by default on port 9100.
   Future<void> sendNetwork(String address, Uint8List bytes) {

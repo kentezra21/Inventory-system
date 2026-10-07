@@ -127,7 +127,7 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, lic *entitl
 			// The shop's plan and billing, and whether this device may scan.
 			r.Method(http.MethodGet, "/license", h(licenseH.License))
 			// Whether this shop is activated; the owner activates it with the
-			// sign-up code from Dukaflow.
+			// sign-up code from NK Flow.
 			r.Method(http.MethodGet, "/activation", h(activationS.GetStatus))
 			r.With(auth.RequireRole(auth.RoleOwner, auth.RoleAdmin)).
 				Method(http.MethodPost, "/activation", h(activationS.PostActivate))

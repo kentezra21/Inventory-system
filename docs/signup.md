@@ -5,12 +5,12 @@ code is what stops the software being shared with a shop that hasn't paid.
 
 ## Adding a shop
 
-1. In the Dukaflow Console: **Shops → Add shop**, with the shop's name and a contact.
+1. In the NK Flow Console: **Shops → Add shop**, with the shop's name and a contact.
 2. The console shows the sign-up code, for example `K7QM-4XPT-9HDW`. **Copy message for WhatsApp** copies a ready
    message for the owner. The code works **once**, for **7 days**, and is shown only once; you can make a new one any
    time from the shop's page.
-3. At the shop, Dukaflow is installed and started. Until it's activated, the till and the manager dashboard show
-   **Activate Dukaflow**.
+3. At the shop, NK Flow is installed and started. Until it's activated, the till and the manager dashboard show
+   **Activate NK Flow**.
 4. The owner (or an admin) signs in to the Inventory app and types the code. Spaces, dashes and lower case don't
    matter.
 5. The shop's server trades the code for its own token, the key its licences are checked with, and its first
@@ -24,7 +24,7 @@ expired, or activated (when, and from which address).
 ## Moving a shop to a new computer
 
 **New sign-up code** on the shop's page. When the new code is used, the server the shop ran on before is told it is
-no longer the shop's on its next heartbeat, and locks with **Activate Dukaflow**. Data on the old computer stays there;
+no longer the shop's on its next heartbeat, and locks with **Activate NK Flow**. Data on the old computer stays there;
 move it with a database backup.
 
 ## What keeps copies paid for
@@ -50,7 +50,7 @@ shops' servers yourself where you can (see [plans.md](plans.md)).
 docker build \
   --build-arg PIN_CONTROL_URL=https://console.example.com \
   --build-arg PIN_CONTROL_PUBLIC_KEY=<the key under Plans in the console> \
-  -t dukaflow-api:1.2.0 ./backend
+  -t nkflow-api:1.2.0 ./backend
 ```
 
 or set `PIN_CONTROL_URL` and `PIN_CONTROL_PUBLIC_KEY` in `.env` and run `docker compose build api`. The server logs

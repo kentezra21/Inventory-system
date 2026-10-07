@@ -445,14 +445,14 @@ func TestNtfySendsHeaders(t *testing.T) {
 		body = string(b)
 	}))
 	defer srv.Close()
-	n := NewNtfy(srv.URL+"/dukaflow-secret-topic", "tk")
+	n := NewNtfy(srv.URL+"/nkflow-secret-topic", "tk")
 	if err := n.Send(context.Background(), Alert{Title: "Down", Body: "hello", Priority: 5, Tags: "rotating_light"}); err != nil {
 		t.Fatal(err)
 	}
 	if got.Header.Get("Title") != "Down" || got.Header.Get("Priority") != "5" || got.Header.Get("Authorization") != "Bearer tk" || body != "hello" {
 		t.Fatalf("request: %v %q", got.Header, body)
 	}
-	if d := n.Describe(); strings.Contains(d, "secret") || !strings.Contains(d, "duka") {
+	if d := n.Describe(); strings.Contains(d, "secret") || !strings.Contains(d, "nkfl") {
 		t.Fatalf("describe should mask the topic: %q", d)
 	}
 }

@@ -7,8 +7,8 @@ import (
 )
 
 func TestLoadFile(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "dukaflow.env")
-	content := bom + "# Dukaflow settings\n\nDKF_TEST_A=plain\nDKF_TEST_B = \"quoted value\"\nDKF_TEST_C='single'\nDKF_TEST_KEEP=from-file\n"
+	path := filepath.Join(t.TempDir(), "nkflow.env")
+	content := bom + "# NK Flow settings\n\nDKF_TEST_A=plain\nDKF_TEST_B = \"quoted value\"\nDKF_TEST_C='single'\nDKF_TEST_KEEP=from-file\n"
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}

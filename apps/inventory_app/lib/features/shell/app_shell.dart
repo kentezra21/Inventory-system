@@ -61,7 +61,7 @@ class AppShell extends ConsumerWidget {
       child: Scaffold(
         appBar: AppBar(
           titleSpacing: 16,
-          title: const Row(children: [AppLogo(size: 28), SizedBox(width: 10), Text('Dukaflow')]),
+          title: const Row(children: [AppLogo(size: 28), SizedBox(width: 10), Text('NK Flow')]),
           actions: [
             if (user != null) _UserMenu(user: user, onLogout: logout),
             const SizedBox(width: 8),
@@ -132,7 +132,7 @@ class _Sidebar extends StatelessWidget {
                   children: [
                     const AppLogo(size: 32),
                     const SizedBox(width: 10),
-                    Text('Dukaflow', style: theme.textTheme.titleMedium),
+                    Text('NK Flow', style: theme.textTheme.titleMedium),
                   ],
                 ),
               ),

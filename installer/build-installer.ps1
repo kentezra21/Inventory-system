@@ -1,22 +1,22 @@
 <#
 .SYNOPSIS
-  Builds DukaflowSetup-<version>.exe, the installer for a shop's computer.
+  Builds NKFlowSetup-<version>.exe, the installer for a shop's computer.
 
 .DESCRIPTION
   Puts together installer\out\payload:
-    server\dukaflow-server.exe   the shop server (Go), for 64-bit Windows
+    server\nkflow-server.exe   the shop server (Go), for 64-bit Windows
     web\pos, web\inventory       the POS and Inventory apps, served by the server
     pgsql\                       PostgreSQL (bin, lib, share only)
     scripts\                     setup, backup and removal scripts
     icons\
-  then compiles installer\dukaflow.iss with Inno Setup.
+  then compiles installer\nkflow.iss with Inno Setup.
 
   Release builds for shops pass -ControlUrl and -ControlPublicKey: they are
   built into the server, so it can't run without a sign-up code or be
   pointed at another control plane. Without them the build is for testing.
 
 .EXAMPLE
-  .\installer\build-installer.ps1 -Version 1.2.0 -ControlUrl https://console.dukaflow.co.ke -ControlPublicKey <key>
+  .\installer\build-installer.ps1 -Version 1.2.0 -ControlUrl https://console.nkflow.co.ke -ControlPublicKey <key>
 #>
 param(
     [string]$Version = '1.0.0',
@@ -58,7 +58,7 @@ $ldflags = "-s -w -X $pkg.buildVersion=$Version -X $pkg.buildControlURL=$(if ($C
 $env:GOOS = 'windows'; $env:GOARCH = 'amd64'; $env:CGO_ENABLED = '0'
 Push-Location (Join-Path $root 'backend')
 try {
-    Run 'go' @('build', '-trimpath', "-ldflags=$ldflags", '-o', (Join-Path $payload 'server\dukaflow-server.exe'), './cmd/api')
+    Run 'go' @('build', '-trimpath', "-ldflags=$ldflags", '-o', (Join-Path $payload 'server\nkflow-server.exe'), './cmd/api')
 } finally {
     Pop-Location
     Remove-Item Env:\GOOS, Env:\GOARCH, Env:\CGO_ENABLED
@@ -108,7 +108,7 @@ foreach ($tool in @('initdb.exe', 'pg_ctl.exe', 'postgres.exe', 'pg_dump.exe', '
 # Scripts --------------------------------------------------------------------
 Step 'Adding the setup scripts'
 Copy-Item (Join-Path $here 'files') (Join-Path $payload 'scripts') -Recurse
-Set-Content -Path (Join-Path $payload 'VERSION.txt') -Value "Dukaflow $Version" -Encoding ascii
+Set-Content -Path (Join-Path $payload 'VERSION.txt') -Value "NK Flow $Version" -Encoding ascii
 
 $size = (Get-ChildItem $payload -Recurse -File | Measure-Object Length -Sum).Sum / 1MB
 Write-Host ("    payload: {0:N0} MB" -f $size)
@@ -122,7 +122,7 @@ if (-not $Iscc) { throw 'Inno Setup is not installed: winget install JRSoftware.
 Step 'Compiling the installer'
 $isccArgs = @("/DAppVersion=$Version", '/Q')
 if ($ControlUrl -and -not $ControlPublicKey) { $isccArgs += "/DControlUrl=$ControlUrl" }
-Run $Iscc ($isccArgs + (Join-Path $here 'dukaflow.iss'))
-$exe = Join-Path $out "DukaflowSetup-$Version.exe"
+Run $Iscc ($isccArgs + (Join-Path $here 'nkflow.iss'))
+$exe = Join-Path $out "NKFlowSetup-$Version.exe"
 Write-Host ''
 Write-Host ("Built {0} ({1:N0} MB)" -f $exe, ((Get-Item $exe).Length / 1MB)) -ForegroundColor Green

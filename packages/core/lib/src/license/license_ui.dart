@@ -66,8 +66,8 @@ Future<void> showContactSupport(BuildContext context, LicenseInfo license, {Stri
         children: [
           Text(
             what == null
-                ? 'Upgrade to Dukaflow Pro for charts, more scanning devices and more.'
-                : '$what is part of Dukaflow Pro.',
+                ? 'Upgrade to NK Flow Pro for charts, more scanning devices and more.'
+                : '$what is part of NK Flow Pro.',
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: 16),
@@ -79,7 +79,7 @@ Future<void> showContactSupport(BuildContext context, LicenseInfo license, {Stri
               borderRadius: BorderRadius.circular(10),
             ),
             child: SelectableText(
-              license.support.isEmpty ? 'Contact your Dukaflow provider.' : license.support,
+              license.support.isEmpty ? 'Contact your NK Flow provider.' : license.support,
               textAlign: TextAlign.center,
               style: theme.textTheme.titleSmall?.copyWith(color: theme.colorScheme.onPrimaryContainer),
             ),
@@ -248,7 +248,7 @@ class SubscriptionGate extends ConsumerWidget {
                         Text('Licence needs renewing', style: theme.textTheme.titleLarge),
                         const SizedBox(height: 8),
                         Text(
-                          '$what is locked: the shop’s server hasn’t reached Dukaflow for a month. '
+                          '$what is locked: the shop’s server hasn’t reached NK Flow for a month. '
                           'Connect the server to the internet; it renews by itself. Sales already made are safe.',
                           textAlign: TextAlign.center,
                         ),
@@ -275,7 +275,7 @@ class SubscriptionGate extends ConsumerWidget {
                         ),
                         const SizedBox(height: 8),
                         Text(
-                          '$what is locked until the Dukaflow subscription is renewed. '
+                          '$what is locked until the NK Flow subscription is renewed. '
                           'Sales already made are safe.',
                           textAlign: TextAlign.center,
                         ),
@@ -302,8 +302,8 @@ class SubscriptionGate extends ConsumerWidget {
   }
 }
 
-/// "Activate Dukaflow": the shop's owner types the sign-up code from
-/// Dukaflow, once, when the shop is set up (or moved to a new computer).
+/// "Activate NK Flow": the shop's owner types the sign-up code from
+/// NK Flow, once, when the shop is set up (or moved to a new computer).
 /// Other staff are asked to fetch the owner.
 class ActivationForm extends ConsumerStatefulWidget {
   const ActivationForm({super.key});
@@ -352,11 +352,11 @@ class _ActivationFormState extends ConsumerState<ActivationForm> {
       children: [
         Icon(Icons.key_rounded, size: 44, color: theme.colorScheme.primary),
         const SizedBox(height: 12),
-        Text('Activate Dukaflow', textAlign: TextAlign.center, style: theme.textTheme.titleLarge),
+        Text('Activate NK Flow', textAlign: TextAlign.center, style: theme.textTheme.titleLarge),
         const SizedBox(height: 8),
         Text(
           canActivate
-              ? 'Enter the sign-up code Dukaflow sent you. You only do this once, when the shop is set up.'
+              ? 'Enter the sign-up code NK Flow sent you. You only do this once, when the shop is set up.'
               : 'This shop isn’t activated yet. Ask the owner to sign in here and enter the sign-up code.',
           textAlign: TextAlign.center,
         ),
@@ -398,7 +398,7 @@ class _ActivationFormState extends ConsumerState<ActivationForm> {
           ),
           const SizedBox(height: 8),
           Text(
-            'No code, or it expired? Ask Dukaflow for a new one.',
+            'No code, or it expired? Ask NK Flow for a new one.',
             textAlign: TextAlign.center,
             style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
           ),

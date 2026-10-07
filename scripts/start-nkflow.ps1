@@ -1,16 +1,16 @@
 <#
 .SYNOPSIS
-  Starts everything Dukaflow needs on this PC and opens the apps.
+  Starts everything NK Flow needs on this PC and opens the apps.
 
 .DESCRIPTION
   1. Starts Docker Desktop if it isn't running.
   2. Builds the POS, Inventory and Console apps for the browser, when they
      have never been built or their code changed since.
-  3. Starts the database, the shop server, the Dukaflow control plane and a
+  3. Starts the database, the shop server, the NK Flow control plane and a
      small web server for the apps (docker compose, profile "apps").
   4. Waits until the servers answer, then opens the three apps.
 
-  Run it from "Start Dukaflow.cmd" in the project folder, or the desktop
+  Run it from "Start NK Flow.cmd" in the project folder, or the desktop
   shortcut that scripts\create-shortcuts.ps1 makes.
 
 .PARAMETER Rebuild
@@ -28,7 +28,7 @@ Set-Location $root
 function Step([string]$message) { Write-Host "==> $message" -ForegroundColor Cyan }
 function Fail([string]$message) {
     Write-Host ""
-    Write-Host "Dukaflow didn't start: $message" -ForegroundColor Red
+    Write-Host "NK Flow didn't start: $message" -ForegroundColor Red
     exit 1
 }
 
@@ -133,9 +133,9 @@ foreach ($url in $checks) {
 
 # 5. Open the apps ------------------------------------------------------------
 Write-Host ''
-Write-Host 'Dukaflow is running:' -ForegroundColor Green
+Write-Host 'NK Flow is running:' -ForegroundColor Green
 foreach ($app in $apps) { Write-Host ("    {0,-10} http://localhost:{1}" -f $app.Name, $app.Port) }
-Write-Host '    Stop it with "Stop Dukaflow.cmd".'
+Write-Host '    Stop it with "Stop NK Flow.cmd".'
 if (-not $NoBrowser) {
     foreach ($app in $apps) { Start-Process "http://localhost:$($app.Port)" }
 }

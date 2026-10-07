@@ -25,12 +25,12 @@ import (
 )
 
 // serviceName is the Windows service the shop installer registers.
-const serviceName = "Dukaflow"
+const serviceName = "NKFlow"
 
 func main() {
 	// -config reads settings from a KEY=VALUE file (the Windows installer
 	// writes one); the environment still wins over it.
-	configFile := flag.String("config", os.Getenv("DUKAFLOW_CONFIG"), "settings file (KEY=VALUE lines)")
+	configFile := flag.String("config", os.Getenv("NKFLOW_CONFIG"), "settings file (KEY=VALUE lines)")
 	flag.Parse()
 	if *configFile != "" {
 		if err := config.LoadFile(*configFile); err != nil {

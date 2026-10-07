@@ -1,4 +1,4 @@
-# Dukaflow
+# NK Flow
 
 Inventory management + point of sale for shops, with a live sales dashboard for owners and managers, and a
 developer console that monitors every shop.
@@ -8,7 +8,7 @@ developer console that monitors every shop.
 | API | Go, PostgreSQL, Docker | [`backend/`](backend/) |
 | Inventory app (+ dashboard) | Flutter — Android, iOS, Windows, Web | [`apps/inventory_app/`](apps/inventory_app/) |
 | POS app | Flutter — Android, iOS, Windows, Web | [`apps/pos_app/`](apps/pos_app/) |
-| Dukaflow Console (developer) | Flutter — Android, iOS, Windows, Web; Go control plane | [`apps/console_app/`](apps/console_app/), [`backend/cmd/control/`](backend/cmd/control/) |
+| NK Flow Console (developer) | Flutter — Android, iOS, Windows, Web; Go control plane | [`apps/console_app/`](apps/console_app/), [`backend/cmd/control/`](backend/cmd/control/) |
 | Shared Dart code | models, API client, auth, barcode scanning | [`packages/core/`](packages/core/) |
 | Documentation | | [`docs/`](docs/README.md) |
 
@@ -18,7 +18,7 @@ immediately sellable in the POS.
 
 ## Start everything in one click
 
-Double-click **`Start Dukaflow.cmd`** in this folder (or run `scripts/create-shortcuts.ps1` once for desktop
+Double-click **`Start NK Flow.cmd`** in this folder (or run `scripts/create-shortcuts.ps1` once for desktop
 shortcuts). It starts Docker Desktop if needed, builds the three apps for the browser when their code has changed,
 starts the database, the shop server, the console server and a small web server, then opens:
 
@@ -26,9 +26,9 @@ starts the database, the shop server, the console server and a small web server,
 |---|---|
 | POS | http://localhost:5101 |
 | Inventory | http://localhost:5102 |
-| Dukaflow Console | http://localhost:5103 |
+| NK Flow Console | http://localhost:5103 |
 
-**`Stop Dukaflow.cmd`** stops it all; data is kept. `Start Dukaflow.cmd -Rebuild` rebuilds everything. Ready-built apps
+**`Stop NK Flow.cmd`** stops it all; data is kept. `Start NK Flow.cmd -Rebuild` rebuilds everything. Ready-built apps
 use far less memory than running three `flutter run` sessions.
 
 ## Quick start (development)

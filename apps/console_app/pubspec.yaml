@@ -1,5 +1,5 @@
 name: console_app
-description: "Dukaflow Console: the developer's app for monitoring every shop."
+description: "NK Flow Console: the developer's app for monitoring every shop."
 publish_to: none
 version: 1.0.0+1
 resolution: workspace

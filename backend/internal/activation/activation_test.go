@@ -203,7 +203,7 @@ func TestUnreachableControlPlane(t *testing.T) {
 func TestOfflineTooLongLocks(t *testing.T) {
 	e := license.Entitlement{Version: 1, Plan: license.PlanPro, IssuedAt: time.Now().Add(-31 * 24 * time.Hour)}
 	if s := e.Evaluate(time.Now(), time.UTC); !s.Locked || s.Billing != license.BillingOffline {
-		t.Fatalf("a month without reaching Dukaflow: %+v", s)
+		t.Fatalf("a month without reaching NK Flow: %+v", s)
 	}
 	e.IssuedAt = time.Now().Add(-29 * 24 * time.Hour)
 	if s := e.Evaluate(time.Now(), time.UTC); s.Locked {

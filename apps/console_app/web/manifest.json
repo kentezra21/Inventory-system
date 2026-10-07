@@ -1,11 +1,11 @@
 {
-    "name": "Dukaflow Console",
-    "short_name": "Dukaflow",
+    "name": "NK Flow Console",
+    "short_name": "NK Flow",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",
     "theme_color": "#0175C2",
-    "description": "Dukaflow Console: the developer's monitoring app.",
+    "description": "NK Flow Console: the developer's monitoring app.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

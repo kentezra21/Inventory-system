@@ -1,6 +1,6 @@
 {
-    "name": "Dukaflow Inventory",
-    "short_name": "Dukaflow",
+    "name": "NK Flow Inventory",
+    "short_name": "NK Flow",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",

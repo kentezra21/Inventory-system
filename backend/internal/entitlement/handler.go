@@ -22,14 +22,14 @@ const DeviceHeader = "X-Device-Id"
 
 // Locked is the error for features a lapsed subscription turns off.
 func Locked(s license.State) *httpx.Error {
-	code, msg := "subscription_locked", "This shop's Dukaflow subscription is paused."
+	code, msg := "subscription_locked", "This shop's NK Flow subscription is paused."
 	switch s.Billing {
 	case license.BillingLocked:
-		msg = "This shop's Dukaflow subscription has expired."
+		msg = "This shop's NK Flow subscription has expired."
 	case license.BillingNotActivated:
-		code, msg = "not_activated", "This shop isn't activated yet. The owner can activate it with the sign-up code from Dukaflow."
+		code, msg = "not_activated", "This shop isn't activated yet. The owner can activate it with the sign-up code from NK Flow."
 	case license.BillingOffline:
-		code, msg = "licence_offline", "This shop's server hasn't reached Dukaflow for a month, so its licence can't be renewed. "+
+		code, msg = "licence_offline", "This shop's server hasn't reached NK Flow for a month, so its licence can't be renewed. "+
 			"Connect the server to the internet."
 	}
 	if s.Support != "" {
@@ -241,7 +241,7 @@ func FeatureLocked(s license.State, f license.Feature) *httpx.Error {
 			label = c.Label
 		}
 	}
-	msg := label + " is part of Dukaflow Pro."
+	msg := label + " is part of NK Flow Pro."
 	if s.Support != "" {
 		msg += " " + s.Support
 	}

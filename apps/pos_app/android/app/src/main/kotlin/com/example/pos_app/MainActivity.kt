@@ -85,7 +85,7 @@ class MainActivity : FlutterActivity() {
             } else {
                 result.error(
                     "permission_denied",
-                    "Allow \"Nearby devices\" for Dukaflow POS in Android settings to use a Bluetooth printer.",
+                    "Allow \"Nearby devices\" for NK Flow POS in Android settings to use a Bluetooth printer.",
                     null,
                 )
             }
@@ -154,7 +154,7 @@ class MainActivity : FlutterActivity() {
     }
 
     companion object {
-        private const val CHANNEL = "dukaflow/bluetooth_printer"
+        private const val CHANNEL = "nkflow/bluetooth_printer"
         private const val PERMISSION_REQUEST = 4201
         private const val CHUNK = 512
         private val SPP: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")

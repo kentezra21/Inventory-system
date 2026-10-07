@@ -234,14 +234,14 @@ func (hd *Handler) Activate(w http.ResponseWriter, r *http.Request) error {
 	case errors.Is(err, ErrBadCode):
 		hd.limiter.fail(key, now)
 		return &httpx.Error{Status: http.StatusBadRequest, Code: "invalid_code",
-			Message: "That sign-up code isn't right. Check it, or ask Dukaflow for a new one."}
+			Message: "That sign-up code isn't right. Check it, or ask NK Flow for a new one."}
 	case errors.Is(err, ErrCodeUsed):
 		hd.limiter.fail(key, now)
 		return &httpx.Error{Status: http.StatusConflict, Code: "code_used",
-			Message: "That sign-up code has already been used. Ask Dukaflow for a new one."}
+			Message: "That sign-up code has already been used. Ask NK Flow for a new one."}
 	case errors.Is(err, ErrCodeExpired):
 		return &httpx.Error{Status: http.StatusGone, Code: "code_expired",
-			Message: "That sign-up code has expired. Ask Dukaflow for a new one."}
+			Message: "That sign-up code has expired. Ask NK Flow for a new one."}
 	case err != nil:
 		return err
 	}

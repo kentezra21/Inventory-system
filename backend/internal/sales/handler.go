@@ -36,7 +36,7 @@ func (h *Handler) archiveAllowed(rg Range) error {
 		return nil
 	}
 	return &httpx.Error{Status: http.StatusForbidden, Code: "plan_feature",
-		Message: "Older receipts are kept in the receipt archive, part of Dukaflow Pro."}
+		Message: "Older receipts are kept in the receipt archive, part of NK Flow Pro."}
 }
 
 func principal(r *http.Request) (auth.Principal, error) {

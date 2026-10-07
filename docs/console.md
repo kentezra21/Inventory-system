@@ -1,13 +1,13 @@
-# Dukaflow Console (developer control plane)
+# NK Flow Console (developer control plane)
 
-The console is the developer's view of every shop running Dukaflow: which shops are up, how many people use the POS
+The console is the developer's view of every shop running NK Flow: which shops are up, how many people use the POS
 and Inventory apps, how often, which errors the apps hit, and each shop's uptime and outages. It sends a phone alert
 when a shop goes down and when it comes back.
 
 ```
  Shop A                       Shop B                         Developer
  ┌──────────────────────┐     ┌──────────────────────┐       ┌───────────────────────────┐
- │ POS / Inventory apps │     │ POS / Inventory apps │       │ Dukaflow Console app      │
+ │ POS / Inventory apps │     │ POS / Inventory apps │       │ NK Flow Console app      │
  │   │ POST /telemetry  │     │        …             │       │ (PC, web, phone)          │
  │   ▼                  │     │                      │       └────────────┬──────────────┘
  │ Shop API + Postgres  │     │ Shop API + Postgres  │                    │ /control/v1/*

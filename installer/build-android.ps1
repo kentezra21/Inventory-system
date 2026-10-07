@@ -9,7 +9,7 @@
   in installer\out\symbols\<app>-<version>; keep them with each release.
 
   The first time, run with -NewKey to create your signing key in
-  %USERPROFILE%\.dukaflow. Back that folder up somewhere safe: Android only
+  %USERPROFILE%\.nkflow. Back that folder up somewhere safe: Android only
   installs updates signed with the same key.
 
 .EXAMPLE
@@ -27,7 +27,7 @@ $here = $PSScriptRoot
 $root = Split-Path -Parent $here
 $out = Join-Path $here 'out'
 $apps = @(@{ Name = 'POS'; Dir = 'apps\pos_app' }, @{ Name = 'Inventory'; Dir = 'apps\inventory_app' })
-$keyDir = Join-Path $env:USERPROFILE '.dukaflow'
+$keyDir = Join-Path $env:USERPROFILE '.nkflow'
 $keystore = Join-Path $keyDir 'android-release.jks'
 
 function Step([string]$m) { Write-Host "==> $m" -ForegroundColor Cyan }
@@ -48,9 +48,9 @@ if ($NewKey) {
     [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
     $password = -join ($b | ForEach-Object { $_.ToString('x2') })
     Step 'Creating the signing key'
-    Run $keytool @('-genkeypair', '-v', '-keystore', $keystore, '-alias', 'dukaflow', '-keyalg', 'RSA', '-keysize', '4096',
-        '-validity', '10000', '-storepass', $password, '-keypass', $password, '-dname', 'CN=Dukaflow, O=Dukaflow, C=KE')
-    $props = @("storeFile=$($keystore -replace '\\', '/')", "storePassword=$password", 'keyAlias=dukaflow', "keyPassword=$password")
+    Run $keytool @('-genkeypair', '-v', '-keystore', $keystore, '-alias', 'nkflow', '-keyalg', 'RSA', '-keysize', '4096',
+        '-validity', '10000', '-storepass', $password, '-keypass', $password, '-dname', 'CN=NK Flow, O=NK Flow, C=KE')
+    $props = @("storeFile=$($keystore -replace '\\', '/')", "storePassword=$password", 'keyAlias=nkflow', "keyPassword=$password")
     Set-Content -Path (Join-Path $keyDir 'key.properties') -Value $props -Encoding ascii
     Write-Host "Key created in $keyDir. BACK THIS FOLDER UP: without it you can't update the apps on phones." -ForegroundColor Yellow
 }
@@ -67,7 +67,7 @@ foreach ($app in $apps) {
 
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 foreach ($app in $apps) {
-    Step "Building Dukaflow $($app.Name) $Version"
+    Step "Building NK Flow $($app.Name) $Version"
     $symbols = Join-Path $out "symbols\$($app.Name.ToLower())-$Version"
     Push-Location (Join-Path $root $app.Dir)
     try {
@@ -76,7 +76,7 @@ foreach ($app in $apps) {
             '--target-platform=android-arm,android-arm64',
             "--build-name=$Version", "--build-number=$BuildNumber")
     } finally { Pop-Location }
-    $apk = Join-Path $out "Dukaflow-$($app.Name)-$Version.apk"
+    $apk = Join-Path $out "NKFlow-$($app.Name)-$Version.apk"
     Copy-Item (Join-Path $root "$($app.Dir)\build\app\outputs\flutter-apk\app-release.apk") $apk -Force
     Write-Host ("    {0} ({1:N0} MB)" -f $apk, ((Get-Item $apk).Length / 1MB)) -ForegroundColor Green
 }

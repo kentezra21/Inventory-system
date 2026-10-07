@@ -53,6 +53,6 @@
 | 5 | POS online: checkout with discounts, payments, receipts, end-of-day, `POST /sales` | done |
 | 6 | POS offline: drift DB, catalog delta sync, sales outbox, `/sync/*` | done |
 | 7 | Dashboard: `/reports/*`, SSE `/events/stream`, dashboard UI | done: reports (daily, hourly, by cashier, by location, top products, stock value, forecast), period and location filters, SSE live feed and event-driven low-stock alerts. FCM push (app closed) waits on a Firebase project |
-| 8 | Dukaflow Console: control plane, heartbeats, uptime and outages, usage, app error reports, phone alerts, console app ([console.md](console.md)) | done |
+| 8 | NK Flow Console: control plane, heartbeats, uptime and outages, usage, app error reports, phone alerts, console app ([console.md](console.md)) | done |
 | 9 | Plans and licensing: Basic and Pro, per-client feature switches, device limits, due date with 7-day grace then lock ([plans.md](plans.md)) | done |
 | 10 | Pro features: performance charts with drill-down, product velocity and time to sell, expiry tracking, receipt archive, VAT on receipts, manager-only stock capture mode | done ([pro-features.md](pro-features.md)) |

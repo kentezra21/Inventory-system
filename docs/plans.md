@@ -1,6 +1,6 @@
 # Plans, billing and licensing
 
-Each shop runs on a plan the developer sets in the Dukaflow Console. The console signs what the shop is entitled to;
+Each shop runs on a plan the developer sets in the NK Flow Console. The console signs what the shop is entitled to;
 the shop's server enforces it, even while offline; the apps grey out what the plan doesn't include.
 
 ## Plans
@@ -36,7 +36,7 @@ The developer sets a **paid-until date** and a **grace period** (7 days by defau
 | After the grace period | the **POS till** and the **manager dashboard** are locked, with "Contact support" |
 | **Suspend now** switched on | locked at once, whatever the dates |
 | The shop's server hasn't reached the console for 30 days | locked ("Licence needs renewing") until it's back online |
-| Not activated with its sign-up code yet | locked ("Activate Dukaflow"), see [signup.md](signup.md) |
+| Not activated with its sign-up code yet | locked ("Activate NK Flow"), see [signup.md](signup.md) |
 
 **Record payment** in the console extends the paid-until date by 1, 3, 6 or 12 months and lifts a suspension. Paying
 after the due date counts the new month from today, so a shop doesn't pay for days it was locked. Payments are kept in

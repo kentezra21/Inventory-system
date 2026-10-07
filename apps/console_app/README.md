@@ -1,6 +1,6 @@
-# Dukaflow Console
+# NK Flow Console
 
-The developer's app for monitoring every shop running Dukaflow: uptime and outages, how many people use the POS and
+The developer's app for monitoring every shop running NK Flow: uptime and outages, how many people use the POS and
 Inventory apps, app errors, and phone alerts.
 
 ```

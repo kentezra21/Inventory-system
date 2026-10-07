@@ -321,7 +321,7 @@ void main() {
     final c = await pumpApp(tester, const Size(1440, 900), plan: 'pro', billing: 'not_activated');
     await signIn(tester, c, 'manager@shop.com');
     await visit(tester, c, '/dashboard');
-    expect(find.text('Activate Dukaflow'), findsOneWidget);
+    expect(find.text('Activate NK Flow'), findsOneWidget);
     expect(find.textContaining('Ask the owner'), findsOneWidget, reason: 'only owners and admins activate');
     expect(find.widgetWithText(TextField, 'Sign-up code'), findsNothing);
   });
@@ -344,7 +344,7 @@ void main() {
     await tester.tap(find.text('Activate'));
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
     await tester.pumpAndSettle();
-    expect(find.text('Activate Dukaflow'), findsNothing);
+    expect(find.text('Activate NK Flow'), findsNothing);
     expect(find.text('Sales, last 14 days'), findsOneWidget);
   });
 
@@ -376,7 +376,7 @@ void main() {
     expect(find.text('Type a barcode or name'), findsOneWidget);
     await tester.tap(find.byTooltip('Scanning isn’t set up on this device'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Dukaflow Basic allows 1 scanning device'), findsOneWidget);
+    expect(find.textContaining('NK Flow Basic allows 1 scanning device'), findsOneWidget);
     await tester.tap(find.text('Manage devices'));
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
     await tester.pumpAndSettle();
@@ -442,7 +442,7 @@ void main() {
     expect(find.text('Pay more to unlock'), findsOneWidget);
     await tester.tap(find.text('Pay more to unlock'));
     await tester.pumpAndSettle();
-    expect(find.text('Staff & customer performance is part of Dukaflow Pro.'), findsOneWidget);
+    expect(find.text('Staff & customer performance is part of NK Flow Pro.'), findsOneWidget);
     await tester.tap(find.text('OK'));
     await tester.pumpAndSettle();
 
@@ -452,7 +452,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(ChoiceChip, '30 days'));
     await tester.pumpAndSettle();
-    expect(find.text('Receipt archive is part of Dukaflow Pro.'), findsOneWidget);
+    expect(find.text('Receipt archive is part of NK Flow Pro.'), findsOneWidget);
   });
 
   testWidgets('stock entry waits for a manager to turn on stock capture', (tester) async {

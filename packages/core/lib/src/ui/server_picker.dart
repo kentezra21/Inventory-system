@@ -105,7 +105,7 @@ class _ServerDialogState extends ConsumerState<_ServerDialog> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              'On the shop’s computer, open Dukaflow Inventory and choose “Connect a phone”. '
+              'On the shop’s computer, open NK Flow Inventory and choose “Connect a phone”. '
               '${_canScan ? 'Scan the code shown there, or type' : 'Type'} the address it shows.',
               style: theme.textTheme.bodyMedium,
             ),

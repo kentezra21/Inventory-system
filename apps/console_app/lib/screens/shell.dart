@@ -102,7 +102,7 @@ class _ConsoleShellState extends ConsumerState<ConsoleShell> {
                     padding: const EdgeInsets.fromLTRB(24, 8, 12, 0),
                     child: Row(
                       children: [
-                        Text('Dukaflow Console', style: theme.textTheme.titleMedium),
+                        Text('NK Flow Console', style: theme.textTheme.titleMedium),
                         const Spacer(),
                         refresh,
                       ],

@@ -34,7 +34,7 @@ void main() {
   }
 
   Future<void> signIn(WidgetTester tester) async {
-    await tester.enterText(find.widgetWithText(TextField, 'Developer email'), 'dev@dukaflow.local');
+    await tester.enterText(find.widgetWithText(TextField, 'Developer email'), 'dev@nkflow.local');
     await tester.enterText(find.widgetWithText(TextField, 'Password'), 'secret');
     await tester.tap(find.text('Sign in'));
     await settle(tester);
@@ -51,7 +51,7 @@ void main() {
         tester.platformDispatcher.platformBrightnessTestValue = brightness;
         addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
         final c = await pumpConsole(tester, size);
-        expect(find.text('Dukaflow Console'), findsWidgets);
+        expect(find.text('NK Flow Console'), findsWidgets);
 
         await signIn(tester);
         expect(find.text('1 shop is down'), findsOneWidget);

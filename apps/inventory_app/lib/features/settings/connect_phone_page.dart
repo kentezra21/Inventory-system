@@ -15,7 +15,7 @@ final connectAddressesProvider = FutureProvider.autoDispose<List<String>>((ref) 
 
 /// QR codes for setting up phones and tablets on the shop's Wi-Fi: scanned
 /// with the phone's camera they open the app in its browser; scanned from the
-/// Dukaflow app's sign-in screen they point it at this shop's server.
+/// NK Flow app's sign-in screen they point it at this shop's server.
 class ConnectPhonePage extends ConsumerStatefulWidget {
   const ConnectPhonePage({super.key});
 
@@ -46,8 +46,8 @@ class _ConnectPhonePageState extends ConsumerState<ConnectPhonePage> {
           maxWidth: 900,
           children: [
             Text(
-              'Connect the phone or tablet to the shop’s Wi-Fi, then scan a code with its camera to open Dukaflow in '
-              'the browser. In the Dukaflow app, tap “Change” next to Shop server on the sign-in screen and scan '
+              'Connect the phone or tablet to the shop’s Wi-Fi, then scan a code with its camera to open NK Flow in '
+              'the browser. In the NK Flow app, tap “Change” next to Shop server on the sign-in screen and scan '
               'either code.',
               style: muted,
             ),

@@ -43,7 +43,7 @@ services:
       APP_VERSION: ${APP_VERSION:-dev}
       # Monitoring and licensing: the shop reports to the developer's control
       # plane. With CONTROL_URL alone, the owner activates the shop in the app
-      # with the sign-up code from the Dukaflow Console. CONTROL_TOKEN and
+      # with the sign-up code from the NK Flow Console. CONTROL_TOKEN and
       # CONTROL_PUBLIC_KEY connect it by hand instead.
       CONTROL_URL: ${CONTROL_URL:-}
       CONTROL_TOKEN: ${CONTROL_TOKEN:-}
@@ -70,14 +70,14 @@ services:
       CONTROL_NTFY_URL: ${CONTROL_NTFY_URL:-}
       CONTROL_NTFY_TOKEN: ${CONTROL_NTFY_TOKEN:-}
       CONTROL_DOWN_AFTER: ${CONTROL_DOWN_AFTER:-3m}
-      CONTROL_SUPPORT_CONTACT: ${CONTROL_SUPPORT_CONTACT:-Contact your Dukaflow provider}
+      CONTROL_SUPPORT_CONTACT: ${CONTROL_SUPPORT_CONTACT:-Contact your NK Flow provider}
       CONTROL_TIMEZONE: ${CONTROL_TIMEZONE:-Africa/Nairobi}
       CORS_ORIGINS: ${CORS_ORIGINS:-*}
     ports:
       - "${CONTROL_PORT:-8090}:8090"
 
   # The three apps built for the browser, for running everything on one PC
-  # ("Start Dukaflow"). Build them first: scripts/start-dukaflow.ps1 does.
+  # ("Start NK Flow"). Build them first: scripts/start-nkflow.ps1 does.
   web:
     image: nginx:1.27-alpine
     restart: unless-stopped

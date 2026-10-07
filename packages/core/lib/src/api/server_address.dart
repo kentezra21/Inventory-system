@@ -64,11 +64,11 @@ class ServerAddress extends Notifier<String> {
     try {
       final res = await client.get<dynamic>('$url/healthz');
       if (res.statusCode != 200) {
-        throw const ServerAddressException('That address answered, but isn’t a Dukaflow server.');
+        throw const ServerAddressException('That address answered, but isn’t an NK Flow server.');
       }
     } on DioException {
       throw ServerAddressException(
-        'Couldn’t reach a Dukaflow server at $url. Check this device is on the shop’s Wi-Fi and the shop’s computer is on.',
+        'Couldn’t reach an NK Flow server at $url. Check this device is on the shop’s Wi-Fi and the shop’s computer is on.',
       );
     }
     state = url;

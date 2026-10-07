@@ -47,7 +47,7 @@ void main() {
 
     final (basicApi, _, _) = await signedIn('manager@shop.com', plan: 'basic');
     final basic = await basicApi.get();
-    expect(basic.planName, 'Dukaflow Basic');
+    expect(basic.planName, 'NK Flow Basic');
     expect(basic.has(Feature.charts), isFalse);
     expect(basic.has(Feature.lowStockPush), isFalse);
     expect(basic.maxDevices, 1);
@@ -112,7 +112,7 @@ void main() {
     await tester.tap(find.text('Pay more to unlock'));
     await tester.pumpAndSettle();
     expect(find.text('Contact support to upgrade'), findsOneWidget);
-    expect(find.text('Dashboard charts is part of Dukaflow Pro.'), findsOneWidget);
+    expect(find.text('Dashboard charts is part of NK Flow Pro.'), findsOneWidget);
     expect(find.text('Call or WhatsApp 0712 345 678'), findsOneWidget);
   });
 

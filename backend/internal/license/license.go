@@ -1,4 +1,4 @@
-// Package license defines Dukaflow's plans and the entitlement a shop runs
+// Package license defines NK Flow's plans and the entitlement a shop runs
 // under. The control plane signs entitlements with Ed25519; a shop's API
 // verifies and caches them, and works out its billing state from the dates
 // itself, so plans and locks hold while the shop is offline.

@@ -1,4 +1,4 @@
-package com.dukaflow.console_app
+package com.nkflow.console_app
 
 import io.flutter.embedding.android.FlutterActivity
 

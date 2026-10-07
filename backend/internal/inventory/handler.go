@@ -46,7 +46,7 @@ func (h *Handler) Record(w http.ResponseWriter, r *http.Request) error {
 	}
 	if in.HasExpiry() && h.expiry != nil && !h.expiry() {
 		return &httpx.Error{Status: http.StatusForbidden, Code: "plan_feature",
-			Message: "Expiry tracking is part of Dukaflow Pro."}
+			Message: "Expiry tracking is part of NK Flow Pro."}
 	}
 	items, err := h.store.Record(r.Context(), p.UserID, in)
 	if err != nil {

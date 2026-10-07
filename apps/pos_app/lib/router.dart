@@ -32,7 +32,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/login',
         builder: (_, _) => const LoginPage(
-          appName: 'Dukaflow POS',
+          appName: 'NK Flow POS',
           icon: Icons.point_of_sale_rounded,
           tagline: 'Fast checkout, every time.',
           highlights: [

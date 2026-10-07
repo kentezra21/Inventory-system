@@ -1,6 +1,6 @@
 # Pro features, stock capture and VAT
 
-Phase 10 adds the features that make up Dukaflow Pro, plus two changes for every plan: stock capture mode and VAT
+Phase 10 adds the features that make up NK Flow Pro, plus two changes for every plan: stock capture mode and VAT
 on receipts. Which plan includes what is in [plans.md](plans.md).
 
 ## For every plan

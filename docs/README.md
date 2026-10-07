@@ -1,7 +1,7 @@
 # Documentation
 
 - [Architecture](architecture.md): system overview, design decisions, roadmap
-- [Dukaflow Console](console.md): the developer's monitoring, uptime, usage, errors and phone alerts
+- [NK Flow Console](console.md): the developer's monitoring, uptime, usage, errors and phone alerts
 - [Plans, billing and licensing](plans.md): Basic and Pro, feature switches, due dates and locks, scanning devices
 - [Pro features, stock capture and VAT](pro-features.md): insights, expiry, receipt archive, capture mode, VAT on receipts
 - [Receipt printing](receipt-printing.md): receipt details, thermal printers (network, USB, Bluetooth), the print dialog, reprints

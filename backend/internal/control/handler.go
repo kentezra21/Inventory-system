@@ -168,7 +168,7 @@ func (hd *Handler) Heartbeat(w http.ResponseWriter, r *http.Request) error {
 		// The shop was set up again elsewhere with a new code, or deleted:
 		// this server is no longer the shop's.
 		return &httpx.Error{Status: http.StatusUnauthorized, Code: "unknown_installation",
-			Message: "This server is no longer connected to Dukaflow. Activate it with a new sign-up code."}
+			Message: "This server is no longer connected to NK Flow. Activate it with a new sign-up code."}
 	}
 	if err != nil {
 		return err
@@ -425,7 +425,7 @@ func (hd *Handler) TestAlert(w http.ResponseWriter, r *http.Request) error {
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 	err := hd.notifier.Send(ctx, Alert{
-		Title: "Dukaflow test alert", Priority: 3, Tags: "bell",
+		Title: "NK Flow test alert", Priority: 3, Tags: "bell",
 		Body: "Alerts from your control plane reach this phone.",
 	})
 	if err != nil {

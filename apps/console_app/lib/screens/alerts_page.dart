@@ -98,7 +98,7 @@ class _AlertsPageState extends ConsumerState<AlertsPage> {
                 step(1, 'Install the “ntfy” app from the Play Store or App Store.'),
                 step(
                   2,
-                  'In the app, subscribe to a topic with a long, hard-to-guess name, e.g. dukaflow-alerts-7f3k9q2x. '
+                  'In the app, subscribe to a topic with a long, hard-to-guess name, e.g. nkflow-alerts-7f3k9q2x. '
                   'Anyone who knows the name can read the alerts.',
                 ),
                 step(3, 'On the console server, set CONTROL_NTFY_URL=https://ntfy.sh/<that topic> and restart it.'),

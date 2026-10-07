@@ -28,7 +28,7 @@ type Notifier interface {
 // server). Subscribe to the topic in the ntfy app on the phone to get push
 // notifications; no account or Firebase project is needed.
 type Ntfy struct {
-	URL    string // e.g. https://ntfy.sh/dukaflow-alerts-<random>
+	URL    string // e.g. https://ntfy.sh/nkflow-alerts-<random>
 	Token  string // optional access token for a protected topic
 	client *http.Client
 }

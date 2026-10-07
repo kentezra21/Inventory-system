@@ -164,7 +164,7 @@ void main() {
 
   testWidgets('a till on a shop not activated yet asks for the owner', (tester) async {
     final c = await pumpApp(tester, const Size(1440, 900), plan: 'pro', billing: 'not_activated');
-    expect(find.text('Activate Dukaflow'), findsOneWidget);
+    expect(find.text('Activate NK Flow'), findsOneWidget);
     expect(find.textContaining('Ask the owner'), findsOneWidget);
     expect(find.text('No items yet'), findsNothing, reason: 'nothing to sell until the shop is activated');
     await done(tester, c);

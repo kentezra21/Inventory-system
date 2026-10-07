@@ -189,7 +189,7 @@ type activateReply struct {
 // computer, or after the developer issued a new code).
 func (s *Service) Activate(ctx context.Context, by uuid.UUID, code string) (Status, error) {
 	if s.controlURL == "" {
-		return Status{}, httpx.BadRequest("this server isn't set up for Dukaflow activation (no control plane)")
+		return Status{}, httpx.BadRequest("this server isn't set up for NK Flow activation (no control plane)")
 	}
 	if s.manualToken != "" {
 		return Status{}, httpx.Conflict("this server is connected with CONTROL_TOKEN; remove it to use a sign-up code")
@@ -204,7 +204,7 @@ func (s *Service) Activate(ctx context.Context, by uuid.UUID, code string) (Stat
 	if err != nil {
 		slog.Warn("activation: control plane unreachable", "err", err)
 		return Status{}, &httpx.Error{Status: http.StatusServiceUnavailable, Code: "control_unreachable",
-			Message: "Couldn't reach Dukaflow. Check this server's internet connection and try again."}
+			Message: "Couldn't reach NK Flow. Check this server's internet connection and try again."}
 	}
 	defer res.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
@@ -217,23 +217,23 @@ func (s *Service) Activate(ctx context.Context, by uuid.UUID, code string) (Stat
 			return Status{}, e.Error
 		}
 		return Status{}, &httpx.Error{Status: http.StatusBadGateway, Code: "control_error",
-			Message: fmt.Sprintf("Dukaflow couldn't activate the shop right now (%s). Try again shortly.", res.Status)}
+			Message: fmt.Sprintf("NK Flow couldn't activate the shop right now (%s). Try again shortly.", res.Status)}
 	}
 	var r activateReply
 	if err := json.Unmarshal(raw, &r); err != nil || r.Token == "" {
-		return Status{}, &httpx.Error{Status: http.StatusBadGateway, Code: "control_error", Message: "Dukaflow sent an unexpected reply."}
+		return Status{}, &httpx.Error{Status: http.StatusBadGateway, Code: "control_error", Message: "NK Flow sent an unexpected reply."}
 	}
 	pub, err := license.ParsePublicKey(r.PublicKey)
 	if err != nil {
-		return Status{}, &httpx.Error{Status: http.StatusBadGateway, Code: "control_error", Message: "Dukaflow sent an unexpected key."}
+		return Status{}, &httpx.Error{Status: http.StatusBadGateway, Code: "control_error", Message: "NK Flow sent an unexpected key."}
 	}
 	if s.pinned != nil && !s.pinned.Equal(pub) {
 		return Status{}, &httpx.Error{Status: http.StatusBadGateway, Code: "control_mismatch",
-			Message: "The activation reply didn't come from Dukaflow."}
+			Message: "The activation reply didn't come from NK Flow."}
 	}
 	if _, err := r.Entitlement.Verify(pub); err != nil {
 		return Status{}, &httpx.Error{Status: http.StatusBadGateway, Code: "control_mismatch",
-			Message: "The activation reply didn't come from Dukaflow."}
+			Message: "The activation reply didn't come from NK Flow."}
 	}
 
 	var activatedBy *uuid.UUID

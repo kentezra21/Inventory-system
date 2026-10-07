@@ -49,7 +49,7 @@ func load() (config, error) {
 		devPassword: os.Getenv("CONTROL_DEV_PASSWORD"),
 		ntfyURL:     strings.TrimSpace(os.Getenv("CONTROL_NTFY_URL")),
 		ntfyToken:   os.Getenv("CONTROL_NTFY_TOKEN"),
-		support:     getenv("CONTROL_SUPPORT_CONTACT", "Contact your Dukaflow provider"),
+		support:     getenv("CONTROL_SUPPORT_CONTACT", "Contact your NK Flow provider"),
 	}
 	for _, o := range strings.Split(getenv("CORS_ORIGINS", "*"), ",") {
 		if o = strings.TrimSpace(o); o != "" {
