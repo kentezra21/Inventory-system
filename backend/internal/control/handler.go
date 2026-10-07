@@ -72,6 +72,8 @@ func NewServer(pool *pgxpool.Pool, store *Store, tokens *Tokens, notifier Notifi
 		r.Method(http.MethodPost, "/auth/login", h(hd.Login))
 		// Shops' servers authenticate with their installation token.
 		r.Method(http.MethodPost, "/ingest/heartbeat", h(hd.Heartbeat))
+		// A new shop's server trades its sign-up code for a token.
+		r.Method(http.MethodPost, "/activate", h(hd.Activate))
 
 		r.Group(func(r chi.Router) {
 			r.Use(RequireDeveloper(tokens))
@@ -83,6 +85,8 @@ func NewServer(pool *pgxpool.Pool, store *Store, tokens *Tokens, notifier Notifi
 			r.Method(http.MethodPatch, "/installations/{id}", h(hd.Update))
 			r.Method(http.MethodDelete, "/installations/{id}", h(hd.Delete))
 			r.Method(http.MethodPost, "/installations/{id}/token", h(hd.Rotate))
+			r.Method(http.MethodPost, "/installations/{id}/signup-code", h(hd.NewCode))
+			r.Method(http.MethodPost, "/installations/{id}/dismiss-copy-warning", h(hd.DismissClone))
 			r.Method(http.MethodPut, "/installations/{id}/subscription", h(hd.SetSubscription))
 			r.Method(http.MethodPost, "/installations/{id}/payments", h(hd.RecordPayment))
 			r.Method(http.MethodGet, "/plans", h(hd.Plans))
@@ -159,9 +163,12 @@ func (hd *Handler) Heartbeat(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	now := hd.now()
-	id, t, err := hd.store.RecordHeartbeat(r.Context(), HashToken(token), hb, now)
+	id, t, clone, err := hd.store.RecordHeartbeat(r.Context(), HashToken(token), hb, now)
 	if errors.Is(err, ErrUnknownToken) {
-		return httpx.Unauthorized("unknown installation token")
+		// The shop was set up again elsewhere with a new code, or deleted:
+		// this server is no longer the shop's.
+		return &httpx.Error{Status: http.StatusUnauthorized, Code: "unknown_installation",
+			Message: "This server is no longer connected to Dukaflow. Activate it with a new sign-up code."}
 	}
 	if err != nil {
 		return err
@@ -176,6 +183,10 @@ func (hd *Handler) Heartbeat(w http.ResponseWriter, r *http.Request) error {
 	signed, err := license.Sign(sub.Entitlement(id, name, hd.lic.Support, now), hd.lic.Key)
 	if err != nil {
 		return err
+	}
+	if clone {
+		slog.Warn("installation may be running on two servers", "installation", name)
+		deliver(hd.notifier, cloneAlert(name))
 	}
 	if t != nil {
 		slog.Info("installation status", "installation", t.Name, "from", t.From, "to", t.To)
@@ -224,7 +235,8 @@ func (in *installationInput) normalize() error {
 	return nil
 }
 
-// Create registers a shop's server and returns its token, once.
+// Create registers a shop and returns its sign-up code, once. The shop's
+// server gets its token by activating with the code.
 func (hd *Handler) Create(w http.ResponseWriter, r *http.Request) error {
 	var in installationInput
 	if err := httpx.Decode(r, &in); err != nil {
@@ -233,7 +245,8 @@ func (hd *Handler) Create(w http.ResponseWriter, r *http.Request) error {
 	if err := in.normalize(); err != nil {
 		return err
 	}
-	token, hash, err := NewInstallationToken()
+	// A token nobody holds, until the shop activates.
+	_, hash, err := NewInstallationToken()
 	if err != nil {
 		return err
 	}
@@ -241,11 +254,20 @@ func (hd *Handler) Create(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	inst, err := hd.store.Installation(r.Context(), id, hd.now())
+	code, codeHash, hint, err := NewSignupCode()
 	if err != nil {
 		return err
 	}
-	return httpx.JSON(w, http.StatusCreated, map[string]any{"installation": inst, "token": token})
+	now := hd.now()
+	expires, err := hd.store.NewCode(r.Context(), id, codeHash, hint, now)
+	if err != nil {
+		return err
+	}
+	inst, err := hd.store.Installation(r.Context(), id, now)
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusCreated, map[string]any{"installation": inst, "signup_code": code, "expires_at": expires})
 }
 
 func (hd *Handler) Get(w http.ResponseWriter, r *http.Request) error {

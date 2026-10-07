@@ -25,7 +25,7 @@ when a shop goes down and when it comes back.
   minute along with a "still open" ping every 5 minutes. While offline or signed out they keep up to 100 reports and
   send them later. Client errors (4xx) are normal app flow and are not reported.
 - **Shop API** (`backend/internal/telemetry/`). `POST /api/v1/telemetry` stores the reports and who was active
-  (`app_activity`, `telemetry_events`, migration 000004). When `CONTROL_URL` and `CONTROL_TOKEN` are set, it sends a
+  (`app_activity`, `telemetry_events`, migration 000004). Once the shop is activated (see [signup.md](signup.md)), it sends a
   heartbeat every minute: version, database health and latency, people using each app now and today, sales today,
   and any reports not yet shipped. Reports are marked shipped only once the control plane accepts them, so nothing is
   lost while either side is offline.
@@ -48,15 +48,9 @@ flutter run -d chrome --dart-define=DEMO=true             # sample shops, no ser
 flutter run --dart-define=CONTROL_URL=http://192.168.1.10:8090   # a phone on the LAN
 ```
 
-To connect a shop: **Shops → Add shop**, copy the token, then on that shop's server set
-
-```
-CONTROL_URL=https://console.example.com   # locally: http://control:8090
-CONTROL_TOKEN=dkf_…
-```
-
-and restart its API. The shop shows as up within a minute and a "connected" alert is sent. **New token** on the shop's
-page replaces a lost or leaked token; the old one stops working at once.
+To add a shop: **Shops → Add shop** gives a one-time **sign-up code**. The shop's owner enters it in the Inventory
+app; the shop's server connects itself and shows as up within a minute. See [signup.md](signup.md) for the whole
+flow, moving a shop to a new computer, and what stops a copy being shared.
 
 ## Phone alerts
 
@@ -90,7 +84,9 @@ the entrypoint `/control`, put it behind HTTPS (Caddy or similar), and set:
 
 ## Security
 
-- Shop servers authenticate with a per-shop token (`dkf_…`, 256 bits). Only its SHA-256 is stored.
+- Shop servers authenticate with a per-shop token (`dkf_…`, 256 bits), received when the shop activates with its
+  sign-up code. Only hashes of tokens and codes are stored.
+- Wrong sign-up codes are limited to 8 per address per 15 minutes.
 - Developer sessions use a separate secret, issuer and audience, so shop tokens and shop logins can't open the console.
 - Sign-in is limited to 8 failures per address per 15 minutes.
 - No customer data leaves a shop: heartbeats carry counts, versions and error messages only.
@@ -102,9 +98,12 @@ the entrypoint `/control`, put it behind HTTPS (Caddy or similar), and set:
 | `POST /control/v1/auth/login` | developer | session token |
 | `POST /control/v1/ingest/heartbeat` | shop token | heartbeat with usage and reports |
 | `GET /control/v1/overview?utc_offset=` | developer | totals, 14-day usage, outages, top errors |
-| `GET/POST /control/v1/installations` | developer | list shops / add one (returns its token once) |
+| `POST /control/v1/activate` | shop server, with a sign-up code | the shop's token, signing key and first licence |
+| `GET/POST /control/v1/installations` | developer | list shops / add one (returns its sign-up code once) |
 | `GET/PATCH/DELETE /control/v1/installations/{id}` | developer | detail with uptime, 30 days, incidents, errors |
-| `POST /control/v1/installations/{id}/token` | developer | new token |
+| `POST /control/v1/installations/{id}/signup-code` | developer | new sign-up code (earlier unused ones stop working) |
+| `POST /control/v1/installations/{id}/dismiss-copy-warning` | developer | clear a "two servers" warning |
+| `POST /control/v1/installations/{id}/token` | developer | new token, for connecting a server by hand |
 | `GET /control/v1/incidents`, `GET /control/v1/errors` | developer | outage and error lists with filters |
 | `GET /control/v1/alerts`, `POST /control/v1/alerts/test` | developer | alert channel and test |
 
@@ -114,5 +113,5 @@ Each shop's page has a **Plan & billing** card: Basic or Pro, per-shop feature s
 paid-until date and grace period, **Suspend now**, and **Record payment**. The heartbeat reply carries the shop's
 signed entitlement, so changes reach the shop within a minute. See [plans.md](plans.md).
 
-When connecting a shop, its server needs `CONTROL_PUBLIC_KEY` as well as the URL and token; the console shows all
-three lines.
+Connecting a server by hand (**More → Connect by hand (token)**) still works: its server then needs
+`CONTROL_URL`, `CONTROL_TOKEN` and `CONTROL_PUBLIC_KEY`, and the console shows all three lines.

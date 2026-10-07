@@ -35,6 +35,8 @@ The developer sets a **paid-until date** and a **grace period** (7 days by defau
 | The grace days after it | everything works, with a banner: "Payment is overdue. The dashboard and till lock in N days" |
 | After the grace period | the **POS till** and the **manager dashboard** are locked, with "Contact support" |
 | **Suspend now** switched on | locked at once, whatever the dates |
+| The shop's server hasn't reached the console for 30 days | locked ("Licence needs renewing") until it's back online |
+| Not activated with its sign-up code yet | locked ("Activate Dukaflow"), see [signup.md](signup.md) |
 
 **Record payment** in the console extends the paid-until date by 1, 3, 6 or 12 months and lifts a suspension. Paying
 after the due date counts the new month from today, so a shop doesn't pay for days it was locked. Payments are kept in
@@ -53,11 +55,11 @@ field) and can remove one to free a slot. Each app install has a stable id, sent
 
 ## How enforcement works
 
-1. The control plane holds an Ed25519 key pair (created on first start, kept in its database). The console shows the
-   public key with each shop's token.
+1. The control plane holds an Ed25519 key pair (created on first start, kept in its database). A shop receives the
+   public key when it activates with its sign-up code; release builds have it built in.
 2. Every heartbeat reply carries the shop's **entitlement**: plan, features, device limit, paid-until date, grace,
    suspension, support contact, signed with the private key.
-3. The shop's API verifies it with `CONTROL_PUBLIC_KEY` and stores it (`license` table, migration 000005). An
+3. The shop's API verifies it with that key and stores it (`license` table, migration 000005). An
    entitlement that doesn't verify is ignored; an edited stored copy makes the shop fall back to Basic, never to more.
 4. The shop works out billing from the dates on its own clock, in `SHOP_TIMEZONE`, so locks happen on time even
    without internet. It remembers the latest time it has seen, so setting the clock back doesn't undo a lock.

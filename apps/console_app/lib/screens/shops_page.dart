@@ -176,8 +176,8 @@ class _NoShops extends StatelessWidget {
           Text('No shops yet', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 4),
           const Text(
-            'Add each client’s shop here. You’ll get a token to put on their server; '
-            'from then on it reports in every minute.',
+            'Add each client’s shop here. You’ll get a sign-up code for the shop’s owner to enter in the app; '
+            'from then on the shop reports in every minute.',
             textAlign: TextAlign.center,
           ),
         ],
@@ -186,7 +186,7 @@ class _NoShops extends StatelessWidget {
   );
 }
 
-/// Asks for a name, registers the shop and shows its token once.
+/// Asks for a name, registers the shop and shows its sign-up code once.
 Future<void> showAddShop(BuildContext context) =>
     showDialog<void>(context: context, builder: (_) => const _AddShopDialog());
 
@@ -202,7 +202,7 @@ class _AddShopDialogState extends ConsumerState<_AddShopDialog> {
   final _contact = TextEditingController();
   var _busy = false;
   String? _error;
-  String? _token;
+  NewSignupCode? _code;
 
   @override
   void dispose() {
@@ -221,9 +221,9 @@ class _AddShopDialogState extends ConsumerState<_AddShopDialog> {
       _error = null;
     });
     try {
-      final (_, token) = await ref.read(consoleApiProvider).createShop(_name.text.trim(), _contact.text.trim());
+      final (_, code) = await ref.read(consoleApiProvider).createShop(_name.text.trim(), _contact.text.trim());
       refreshAll(ref);
-      if (mounted) setState(() => _token = token);
+      if (mounted) setState(() => _code = code);
     } on ApiException catch (e) {
       if (mounted) setState(() => _error = e.message);
     } finally {
@@ -233,14 +233,14 @@ class _AddShopDialogState extends ConsumerState<_AddShopDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final token = _token;
+    final code = _code;
     return AlertDialog(
-      title: Text(token == null ? 'Add a shop' : 'Connect ${_name.text.trim()}'),
+      title: Text(code == null ? 'Add a shop' : '${_name.text.trim()} is added'),
       content: SizedBox(
         width: 460,
         child: AnimatedSwitcher(
           duration: const Duration(milliseconds: 250),
-          child: token == null
+          child: code == null
               ? Column(
                   key: const ValueKey('form'),
                   mainAxisSize: MainAxisSize.min,
@@ -262,10 +262,10 @@ class _AddShopDialogState extends ConsumerState<_AddShopDialog> {
                       ),
                   ],
                 )
-              : TokenReveal(key: const ValueKey('token'), token: token),
+              : SignupCodeReveal(key: const ValueKey('code'), code: code, shopName: _name.text.trim()),
         ),
       ),
-      actions: token == null
+      actions: code == null
           ? [
               TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
               FilledButton(onPressed: _busy ? null : _create, child: const Text('Add shop')),
@@ -275,7 +275,94 @@ class _AddShopDialogState extends ConsumerState<_AddShopDialog> {
   }
 }
 
-/// Shows a token with a copy button and where it goes. It is shown once.
+/// The message to send a shop's owner with their sign-up code.
+String signupMessage(String shopName, NewSignupCode code) =>
+    'Your Dukaflow sign-up code for $shopName is ${code.code}\n'
+    'Sign in to the Dukaflow Inventory app as the owner and enter it when asked. '
+    'It works once, until ${day(code.expiresAt.toLocal())}.';
+
+/// Shows a new sign-up code, once, with how the shop uses it.
+class SignupCodeReveal extends StatelessWidget {
+  const SignupCodeReveal({super.key, required this.code, required this.shopName});
+
+  final NewSignupCode code;
+  final String shopName;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final muted = theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
+    void copy(String text, String what) {
+      Clipboard.setData(ClipboardData(text: text));
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('$what copied')));
+    }
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('Send this sign-up code to the shop’s owner.', style: theme.textTheme.bodyMedium),
+        const SizedBox(height: 16),
+        Container(
+          padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 12),
+          decoration: BoxDecoration(color: theme.colorScheme.primaryContainer, borderRadius: BorderRadius.circular(12)),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: SelectableText(
+              code.code,
+              textAlign: TextAlign.center,
+              style: theme.textTheme.headlineMedium?.copyWith(
+                color: theme.colorScheme.onPrimaryContainer,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 3,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          'Works once, until ${day(code.expiresAt.toLocal())}. It won’t be shown again; you can make a new one any time.',
+          style: muted,
+          textAlign: TextAlign.center,
+        ),
+        const SizedBox(height: 16),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          alignment: WrapAlignment.center,
+          children: [
+            FilledButton.tonalIcon(
+              onPressed: () => copy(code.code, 'Code'),
+              icon: const Icon(Icons.copy, size: 18),
+              label: const Text('Copy code'),
+            ),
+            OutlinedButton.icon(
+              onPressed: () => copy(signupMessage(shopName, code), 'Message'),
+              icon: const Icon(Icons.chat_outlined, size: 18),
+              label: const Text('Copy message for WhatsApp'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 20),
+        Text('At the shop', style: theme.textTheme.titleSmall),
+        const SizedBox(height: 6),
+        for (final (i, step) in [
+          'Install and start Dukaflow on the shop’s computer.',
+          'Sign in to the Inventory app as the owner.',
+          'Enter the code under “Activate Dukaflow”. The shop shows as up here within a minute.',
+        ].indexed)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Text('${i + 1}. $step', style: theme.textTheme.bodySmall),
+          ),
+      ],
+    );
+  }
+}
+
+/// Shows a token with a copy button and where it goes, for connecting a
+/// shop's server by hand. It is shown once.
 class TokenReveal extends ConsumerWidget {
   const TokenReveal({super.key, required this.token});
 

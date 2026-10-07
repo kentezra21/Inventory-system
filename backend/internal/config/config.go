@@ -9,6 +9,18 @@ import (
 	"time"
 )
 
+// Release builds pin the developer's control plane at build time, so a shop
+// can't run without activating or point itself at another control plane:
+//
+//	go build -ldflags "-X .../internal/config.buildControlURL=https://control.example.com
+//	                   -X .../internal/config.buildControlPublicKey=BASE64KEY" ./cmd/api
+//
+// Development builds leave them empty and read CONTROL_URL and friends.
+var (
+	buildControlURL       string
+	buildControlPublicKey string
+)
+
 type Config struct {
 	Env               string // "development" or "production"
 	Addr              string
@@ -22,13 +34,18 @@ type Config struct {
 
 	// Version is this build's version, reported to the control plane.
 	Version string
-	// ControlURL and ControlToken point this shop at the developer's control
-	// plane. Both empty means no heartbeats are sent.
-	ControlURL   string
+	// ControlURL is the developer's control plane. Empty runs the shop
+	// unmanaged (development only: release builds pin it).
+	ControlURL string
+	// ControlToken connects the shop by hand. Usually empty: the shop's owner
+	// activates with a sign-up code and the token is kept in the database.
 	ControlToken string
-	// ControlPublicKey verifies the plan the control plane sends (base64, as
-	// the console shows it). Required with CONTROL_URL.
+	// ControlPublicKey verifies the plan the control plane sends (base64).
+	// Optional: when empty, the key comes with activation.
 	ControlPublicKey string
+	// ControlPinned is true in release builds, whose control plane and key
+	// are built in and can't be changed by configuration.
+	ControlPinned bool
 	// Location is the shop's time zone: billing days are counted in it.
 	Location *time.Location
 }
@@ -59,11 +76,14 @@ func Load() (Config, error) {
 	if cfg.DatabaseURL == "" {
 		return cfg, errors.New("DATABASE_URL is required")
 	}
-	if (cfg.ControlURL == "") != (cfg.ControlToken == "") {
-		return cfg, errors.New("set both CONTROL_URL and CONTROL_TOKEN, or neither")
+	if buildControlURL != "" {
+		cfg.ControlURL, cfg.ControlPublicKey, cfg.ControlPinned = strings.TrimRight(buildControlURL, "/"), buildControlPublicKey, true
 	}
-	if cfg.ControlURL != "" && cfg.ControlPublicKey == "" {
-		return cfg, errors.New("CONTROL_PUBLIC_KEY is required with CONTROL_URL: copy it from the console")
+	if cfg.ControlURL == "" && cfg.ControlToken != "" {
+		return cfg, errors.New("CONTROL_TOKEN needs CONTROL_URL")
+	}
+	if cfg.ControlToken != "" && cfg.ControlPublicKey == "" {
+		return cfg, errors.New("CONTROL_PUBLIC_KEY is required with CONTROL_TOKEN: copy it from the console")
 	}
 	if cfg.Location, err = time.LoadLocation(getenv("SHOP_TIMEZONE", "Africa/Nairobi")); err != nil {
 		return cfg, fmt.Errorf("SHOP_TIMEZONE: %w", err)

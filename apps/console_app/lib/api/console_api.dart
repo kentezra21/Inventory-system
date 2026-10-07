@@ -126,10 +126,24 @@ class ConsoleApi {
     return ShopDetail.fromJson(res.data!);
   });
 
-  /// Registers a shop. The token is returned once: it can't be read again.
-  Future<(Installation, String)> createShop(String name, String contact) => _call(() async {
+  /// Registers a shop. Its sign-up code is returned once: it can't be read again.
+  Future<(Installation, NewSignupCode)> createShop(String name, String contact) => _call(() async {
     final res = await _dio.post<Map<String, dynamic>>('/installations', data: {'name': name, 'contact': contact});
-    return (Installation.fromJson(res.data!['installation'] as Map<String, dynamic>), res.data!['token'] as String);
+    return (
+      Installation.fromJson(res.data!['installation'] as Map<String, dynamic>),
+      NewSignupCode.fromJson(res.data!),
+    );
+  });
+
+  /// A new sign-up code for a shop. Earlier unused codes stop working; when
+  /// this one is used, the server the shop had before is disconnected.
+  Future<NewSignupCode> newSignupCode(String id) => _call(() async {
+    final res = await _dio.post<Map<String, dynamic>>('/installations/$id/signup-code');
+    return NewSignupCode.fromJson(res.data!);
+  });
+
+  Future<void> dismissCopyWarning(String id) => _call(() async {
+    await _dio.post<void>('/installations/$id/dismiss-copy-warning');
   });
 
   Future<void> updateShop(String id, String name, String contact) => _call(() async {

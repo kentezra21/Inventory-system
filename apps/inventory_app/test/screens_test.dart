@@ -317,6 +317,37 @@ void main() {
     expect(notifications.shown, isEmpty);
   });
 
+  testWidgets('only the owner can activate a new shop', (tester) async {
+    final c = await pumpApp(tester, const Size(1440, 900), plan: 'pro', billing: 'not_activated');
+    await signIn(tester, c, 'manager@shop.com');
+    await visit(tester, c, '/dashboard');
+    expect(find.text('Activate Dukaflow'), findsOneWidget);
+    expect(find.textContaining('Ask the owner'), findsOneWidget, reason: 'only owners and admins activate');
+    expect(find.widgetWithText(TextField, 'Sign-up code'), findsNothing);
+  });
+
+  testWidgets('the owner activates a new shop with the sign-up code', (tester) async {
+    final c = await pumpApp(tester, const Size(1440, 900), plan: 'pro', billing: 'not_activated');
+    await signIn(tester, c, 'owner@shop.com');
+    await visit(tester, c, '/dashboard');
+    final field = find.widgetWithText(TextField, 'Sign-up code');
+    await tester.enterText(field, 'aaaa aaaa aaaa');
+    await tester.pumpAndSettle();
+    expect(find.text('AAAA-AAAA-AAAA'), findsOneWidget, reason: 'the code is tidied as it is typed');
+    await tester.tap(find.text('Activate'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('isn’t right'), findsOneWidget);
+
+    await tester.enterText(field, 'k7qm4xpt9hdw');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Activate'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+    await tester.pumpAndSettle();
+    expect(find.text('Activate Dukaflow'), findsNothing);
+    expect(find.text('Sales, last 14 days'), findsOneWidget);
+  });
+
   testWidgets('an expired subscription locks the dashboard; grace warns first', (tester) async {
     var c = await pumpApp(tester, const Size(1440, 900), plan: 'pro', billing: 'grace');
     await signIn(tester, c, 'owner@shop.com');

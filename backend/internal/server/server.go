@@ -3,6 +3,7 @@ package server
 
 import (
 	"context"
+	"crypto/ed25519"
 	"log/slog"
 	"net/http"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/kentezra21/inventory-system/backend/api"
+	"github.com/kentezra21/inventory-system/backend/internal/activation"
 	"github.com/kentezra21/inventory-system/backend/internal/auth"
 	"github.com/kentezra21/inventory-system/backend/internal/config"
 	"github.com/kentezra21/inventory-system/backend/internal/entitlement"
@@ -57,8 +59,20 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, lic *entitl
 	telemetryH := telemetry.NewHandler(telemetryStore)
 	licenseH := entitlement.NewHandler(lic)
 	unlocked := entitlement.RequireUnlocked(lic)
-	if cfg.ControlURL != "" {
-		go telemetry.NewReporter(cfg.ControlURL, cfg.ControlToken, cfg.Version, pool, telemetryStore, lic).Run(ctx)
+	// Heartbeats start with the shop's token: CONTROL_TOKEN, the one stored at
+	// activation, or the one the owner's sign-up code brings later.
+	var pinned ed25519.PublicKey
+	if cfg.ControlPublicKey != "" {
+		pinned, _ = license.ParsePublicKey(cfg.ControlPublicKey) // checked at startup
+	}
+	activationS := activation.New(pool, lic, cfg.ControlURL, cfg.ControlToken, pinned, cfg.Version,
+		func(ctx context.Context, token string, revoked func()) {
+			rep := telemetry.NewReporter(cfg.ControlURL, token, cfg.Version, pool, telemetryStore, lic)
+			rep.OnRevoked = revoked
+			rep.Run(ctx)
+		})
+	if err := activationS.Start(ctx); err != nil {
+		slog.Error("control plane connection", "err", err)
 	}
 
 	r := chi.NewRouter()
@@ -103,6 +117,11 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, lic *entitl
 			r.Method(http.MethodPost, "/telemetry", h(telemetryH.Report))
 			// The shop's plan and billing, and whether this device may scan.
 			r.Method(http.MethodGet, "/license", h(licenseH.License))
+			// Whether this shop is activated; the owner activates it with the
+			// sign-up code from Dukaflow.
+			r.Method(http.MethodGet, "/activation", h(activationS.GetStatus))
+			r.With(auth.RequireRole(auth.RoleOwner, auth.RoleAdmin)).
+				Method(http.MethodPost, "/activation", h(activationS.PostActivate))
 
 			// Every signed-in role can read the catalog and resolve barcodes.
 			r.Method(http.MethodGet, "/products", h(productH.List))

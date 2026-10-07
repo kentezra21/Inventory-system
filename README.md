@@ -16,7 +16,22 @@ Both apps scan barcodes (camera, USB/Bluetooth scanner, or typing) and resolve t
 `GET /api/v1/products/by-barcode/{code}` endpoint, so a barcode registered in the Inventory app is
 immediately sellable in the POS.
 
-## Quick start
+## Start everything in one click
+
+Double-click **`Start Dukaflow.cmd`** in this folder (or run `scripts/create-shortcuts.ps1` once for desktop
+shortcuts). It starts Docker Desktop if needed, builds the three apps for the browser when their code has changed,
+starts the database, the shop server, the console server and a small web server, then opens:
+
+| App | Address |
+|---|---|
+| POS | http://localhost:5101 |
+| Inventory | http://localhost:5102 |
+| Dukaflow Console | http://localhost:5103 |
+
+**`Stop Dukaflow.cmd`** stops it all; data is kept. `Start Dukaflow.cmd -Rebuild` rebuilds everything. Ready-built apps
+use far less memory than running three `flutter run` sessions.
+
+## Quick start (development)
 
 ```bash
 cp .env.example .env            # edit the secrets
@@ -35,5 +50,5 @@ API reference: <http://localhost:8080/docs> (development only).
 
 See [docs/backend/setup.md](docs/backend/setup.md), [docs/frontend/setup.md](docs/frontend/setup.md),
 [docs/console.md](docs/console.md), [docs/plans.md](docs/plans.md), [docs/pro-features.md](docs/pro-features.md),
-[docs/receipt-printing.md](docs/receipt-printing.md) and
+[docs/receipt-printing.md](docs/receipt-printing.md), [docs/signup.md](docs/signup.md) and
 [docs/requirements.md](docs/requirements.md) for details.

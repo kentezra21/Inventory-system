@@ -58,7 +58,7 @@ class DemoBackend implements HttpClientAdapter {
   /// shop with everything on.
   String? plan;
 
-  /// `active`, `grace`, `locked` or `suspended`.
+  /// `active`, `grace`, `locked`, `suspended`, `not_activated` or `offline`.
   String billing;
 
   /// Devices set up for scanning: device id → name.
@@ -132,6 +132,20 @@ class DemoBackend implements HttpClientAdapter {
 
     if (method == 'GET' && path == '/me') return _json(200, _user(role));
     if (method == 'GET' && path == '/license') return _json(200, _license(options.headers['X-Device-Id']?.toString()));
+    if (path == '/activation') {
+      if (method == 'POST') {
+        if (role != 'owner' && role != 'admin') return _forbidden();
+        final code = (body['code'] ?? '').toString().toUpperCase().replaceAll(RegExp('[^A-Z0-9]'), '');
+        if (code.length != 12 || code == 'AAAAAAAAAAAA') {
+          return _error(400, 'invalid_code', 'That sign-up code isn’t right. Check it, or ask Dukaflow for a new one.');
+        }
+        billing = 'active';
+      }
+      return _json(200, {
+        'state': plan == null ? 'unmanaged' : (billing == 'not_activated' ? 'needs_activation' : 'activated'),
+        'shop_name': 'Demo Shop',
+      });
+    }
     if (path == '/devices' || path.startsWith('/devices/')) {
       if (role != 'owner' && role != 'admin' && role != 'manager') return _forbidden();
       final device = options.headers['X-Device-Id']?.toString() ?? '';
@@ -162,7 +176,7 @@ class DemoBackend implements HttpClientAdapter {
         ],
       });
     }
-    final locked = billing == 'locked' || billing == 'suspended';
+    final locked = billing != 'active' && billing != 'grace';
     if (locked && ((method == 'POST' && path == '/sales') || segments.firstOrNull == 'reports')) {
       return _error(402, 'subscription_locked', "This shop's Dukaflow subscription has expired. Call 0712 345 678.");
     }
@@ -1336,10 +1350,11 @@ class DemoBackend implements HttpClientAdapter {
         'days_left': switch (billing) {
           'grace' => lockDay.difference(today).inDays,
           'locked' || 'suspended' => 0,
+          'not_activated' || 'offline' => null,
           _ => paid.difference(today).inDays,
         },
         'locks_on': managed ? day(lockDay) : null,
-        'locked': billing == 'locked' || billing == 'suspended',
+        'locked': billing != 'active' && billing != 'grace',
         'managed': managed,
       },
       'catalog': [

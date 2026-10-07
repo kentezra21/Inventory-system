@@ -16,6 +16,7 @@ import 'overview_page.dart' show inventoryColour, posColour;
 import 'plan_card.dart';
 import 'shell.dart';
 import 'shops_page.dart' show TokenReveal;
+import 'signup_card.dart';
 
 class ShopDetailPage extends ConsumerWidget {
   const ShopDetailPage({super.key, required this.id});
@@ -41,6 +42,8 @@ class ShopDetailPage extends ConsumerWidget {
               ),
             ),
             FadeSlideIn(child: _Header(d)),
+            const SizedBox(height: 16),
+            FadeSlideIn(child: SignupCard(shop: s)),
             const SizedBox(height: 16),
             FadeSlideIn(index: 1, child: PlanCard(detail: d)),
             const SizedBox(height: 16),
@@ -185,8 +188,9 @@ class _Header extends ConsumerWidget {
   Future<void> _rotate(BuildContext context, WidgetRef ref) async {
     final ok = await _confirm(
       context,
-      'Issue a new token?',
-      'The shop’s current token stops working at once. Until you put the new one on its server, it will show as down.',
+      'Connect by hand with a token?',
+      'For servers set up with CONTROL_TOKEN instead of a sign-up code. The shop’s current token stops working at '
+          'once; until you put the new one on its server, it shows as down.',
       'New token',
     );
     if (!ok || !context.mounted) return;
@@ -252,15 +256,26 @@ class _Header extends ConsumerWidget {
               icon: const Icon(Icons.edit_outlined, size: 18),
               label: const Text('Edit'),
             ),
-            OutlinedButton.icon(
-              onPressed: () => _rotate(context, ref),
-              icon: const Icon(Icons.key_outlined, size: 18),
-              label: const Text('New token'),
-            ),
-            IconButton(
-              tooltip: 'Remove shop',
-              onPressed: () => _remove(context, ref),
-              icon: Icon(Icons.delete_outline, color: theme.colorScheme.error),
+            PopupMenuButton<void>(
+              tooltip: 'More',
+              itemBuilder: (_) => [
+                PopupMenuItem(
+                  onTap: () => _rotate(context, ref),
+                  child: const ListTile(
+                    leading: Icon(Icons.key_outlined),
+                    title: Text('Connect by hand (token)'),
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                ),
+                PopupMenuItem(
+                  onTap: () => _remove(context, ref),
+                  child: ListTile(
+                    leading: Icon(Icons.delete_outline, color: theme.colorScheme.error),
+                    title: Text('Remove shop', style: TextStyle(color: theme.colorScheme.error)),
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                ),
+              ],
             ),
           ],
         ),

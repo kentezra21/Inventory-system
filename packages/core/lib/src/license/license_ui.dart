@@ -218,12 +218,18 @@ class SubscriptionGate extends ConsumerWidget {
     return Stack(
       fit: StackFit.expand,
       children: [
-        IgnorePointer(
-          child: Opacity(
-            opacity: 0.25,
-            child: ColorFiltered(colorFilter: const ColorFilter.mode(Colors.grey, BlendMode.saturation), child: child),
+        // A shop not activated yet has nothing to show behind the card, and its
+        // screens would only make requests the server refuses.
+        if (license.billing != Billing.notActivated)
+          IgnorePointer(
+            child: Opacity(
+              opacity: 0.25,
+              child: ColorFiltered(
+                colorFilter: const ColorFilter.mode(Colors.grey, BlendMode.saturation),
+                child: child,
+              ),
+            ),
           ),
-        ),
         Center(
           child: Padding(
             padding: const EdgeInsets.all(24),
@@ -232,38 +238,171 @@ class SubscriptionGate extends ConsumerWidget {
               child: Card(
                 child: Padding(
                   padding: const EdgeInsets.all(24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.lock_rounded, size: 44, color: theme.colorScheme.error),
-                      const SizedBox(height: 12),
-                      Text(
-                        license.billing == Billing.suspended ? 'Subscription paused' : 'Subscription expired',
-                        style: theme.textTheme.titleLarge,
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        '$what is locked until the Dukaflow subscription is renewed. '
-                        'Sales already made are safe.',
-                        textAlign: TextAlign.center,
-                      ),
-                      const SizedBox(height: 16),
-                      FilledButton.icon(
-                        onPressed: () => showContactSupport(context, license),
-                        icon: const Icon(Icons.support_agent_rounded),
-                        label: const Text('Contact support'),
-                      ),
-                      TextButton(
-                        onPressed: () => ref.read(licenseProvider.notifier).refresh(),
-                        child: const Text('I’ve paid: check again'),
-                      ),
-                    ],
-                  ),
+                  child: switch (license.billing) {
+                    Billing.notActivated => const ActivationForm(),
+                    Billing.offline => Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.cloud_off_rounded, size: 44, color: theme.colorScheme.error),
+                        const SizedBox(height: 12),
+                        Text('Licence needs renewing', style: theme.textTheme.titleLarge),
+                        const SizedBox(height: 8),
+                        Text(
+                          '$what is locked: the shop’s server hasn’t reached Dukaflow for a month. '
+                          'Connect the server to the internet; it renews by itself. Sales already made are safe.',
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: 16),
+                        FilledButton.icon(
+                          onPressed: () => ref.read(licenseProvider.notifier).refresh(),
+                          icon: const Icon(Icons.refresh_rounded),
+                          label: const Text('Check again'),
+                        ),
+                        TextButton(
+                          onPressed: () => showContactSupport(context, license),
+                          child: const Text('Contact support'),
+                        ),
+                      ],
+                    ),
+                    _ => Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.lock_rounded, size: 44, color: theme.colorScheme.error),
+                        const SizedBox(height: 12),
+                        Text(
+                          license.billing == Billing.suspended ? 'Subscription paused' : 'Subscription expired',
+                          style: theme.textTheme.titleLarge,
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          '$what is locked until the Dukaflow subscription is renewed. '
+                          'Sales already made are safe.',
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: 16),
+                        FilledButton.icon(
+                          onPressed: () => showContactSupport(context, license),
+                          icon: const Icon(Icons.support_agent_rounded),
+                          label: const Text('Contact support'),
+                        ),
+                        TextButton(
+                          onPressed: () => ref.read(licenseProvider.notifier).refresh(),
+                          child: const Text('I’ve paid: check again'),
+                        ),
+                      ],
+                    ),
+                  },
                 ),
               ),
             ),
           ),
         ),
+      ],
+    );
+  }
+}
+
+/// "Activate Dukaflow": the shop's owner types the sign-up code from
+/// Dukaflow, once, when the shop is set up (or moved to a new computer).
+/// Other staff are asked to fetch the owner.
+class ActivationForm extends ConsumerStatefulWidget {
+  const ActivationForm({super.key});
+
+  @override
+  ConsumerState<ActivationForm> createState() => _ActivationFormState();
+}
+
+class _ActivationFormState extends ConsumerState<ActivationForm> {
+  final _code = TextEditingController();
+  var _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _code.dispose();
+    super.dispose();
+  }
+
+  bool get _complete => _code.text.replaceAll('-', '').length == 12;
+
+  Future<void> _activate() async {
+    if (!_complete || _busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await ref.read(licenseApiProvider).activate(_code.text);
+      await ref.read(licenseProvider.notifier).refresh();
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final role = ref.watch(authControllerProvider).value?.user.role;
+    final canActivate = role == Role.owner || role == Role.admin;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Icon(Icons.key_rounded, size: 44, color: theme.colorScheme.primary),
+        const SizedBox(height: 12),
+        Text('Activate Dukaflow', textAlign: TextAlign.center, style: theme.textTheme.titleLarge),
+        const SizedBox(height: 8),
+        Text(
+          canActivate
+              ? 'Enter the sign-up code Dukaflow sent you. You only do this once, when the shop is set up.'
+              : 'This shop isn’t activated yet. Ask the owner to sign in here and enter the sign-up code.',
+          textAlign: TextAlign.center,
+        ),
+        if (canActivate) ...[
+          const SizedBox(height: 20),
+          TextField(
+            controller: _code,
+            autofocus: true,
+            textAlign: TextAlign.center,
+            textCapitalization: TextCapitalization.characters,
+            style: theme.textTheme.titleLarge?.copyWith(
+              letterSpacing: 2,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+            decoration: InputDecoration(
+              labelText: 'Sign-up code',
+              hintText: 'XXXX-XXXX-XXXX',
+              errorText: _error,
+              errorMaxLines: 3,
+            ),
+            onChanged: (v) {
+              final formatted = formatSignupCode(v);
+              if (formatted != v) {
+                _code.value = TextEditingValue(
+                  text: formatted,
+                  selection: TextSelection.collapsed(offset: formatted.length),
+                );
+              }
+              setState(() => _error = null);
+            },
+            onSubmitted: (_) => _activate(),
+          ),
+          const SizedBox(height: 16),
+          FilledButton(
+            onPressed: _complete && !_busy ? _activate : null,
+            child: _busy
+                ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Text('Activate'),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'No code, or it expired? Ask Dukaflow for a new one.',
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+          ),
+        ],
       ],
     );
   }

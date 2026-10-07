@@ -119,6 +119,12 @@ const (
 	BillingGrace     Billing = "grace"     // past due, still working
 	BillingLocked    Billing = "locked"    // grace over: dashboard and POS locked
 	BillingSuspended Billing = "suspended" // locked by the developer
+	// BillingNotActivated: a shop connected to a control plane that hasn't
+	// been activated with a sign-up code yet.
+	BillingNotActivated Billing = "not_activated"
+	// BillingOffline: the shop's server hasn't reached the control plane for
+	// MaxOffline, so its licence can't be renewed.
+	BillingOffline Billing = "offline"
 )
 
 // State is an entitlement evaluated at a moment.
@@ -135,6 +141,11 @@ type State struct {
 	CheckedAt string `json:"checked_at"`
 }
 
+// MaxOffline is how long a shop keeps working without reaching the control
+// plane. Every heartbeat renews it; a shop that blocks the control plane to
+// dodge a suspension locks when it runs out.
+const MaxOffline = 30 * 24 * time.Hour
+
 // Has reports whether a feature is on.
 func (e Entitlement) Has(f Feature) bool { return e.Features[f] }
 
@@ -144,6 +155,10 @@ func (e Entitlement) Evaluate(now time.Time, loc *time.Location) State {
 	s := State{Entitlement: e, Billing: BillingActive, Managed: e.Plan != PlanUnmanaged, CheckedAt: now.UTC().Format(time.RFC3339)}
 	if e.Suspended {
 		s.Billing, s.Locked = BillingSuspended, true
+		return s
+	}
+	if s.Managed && !e.IssuedAt.IsZero() && now.Sub(e.IssuedAt) > MaxOffline {
+		s.Billing, s.Locked = BillingOffline, true
 		return s
 	}
 	if e.PaidUntil == "" {

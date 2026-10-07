@@ -60,7 +60,7 @@ void main() {
         await go(tester, c, '/shops');
         expect(find.text('Kilimani Minimart'), findsOneWidget);
         expect(find.textContaining('Down for'), findsOneWidget);
-        expect(find.text('Waiting for its first heartbeat'), findsOneWidget);
+        expect(find.text('Waiting for sign-up'), findsOneWidget);
 
         await go(tester, c, '/shops/demo-shop-2');
         expect(find.text('Uptime, last 30 days'), findsOneWidget);
@@ -90,7 +90,7 @@ void main() {
     expect(find.text('Sign in'), findsOneWidget);
   });
 
-  testWidgets('adding a shop shows its token once', (tester) async {
+  testWidgets('adding a shop shows its sign-up code once', (tester) async {
     final c = await pumpConsole(tester, const Size(1440, 900));
     await signIn(tester);
     await go(tester, c, '/shops');
@@ -99,12 +99,46 @@ void main() {
     await tester.enterText(find.widgetWithText(TextField, 'Shop name'), 'Ruiru Supermarket');
     await tester.tap(find.widgetWithText(FilledButton, 'Add shop'));
     await settle(tester);
-    expect(find.text('Connect Ruiru Supermarket'), findsOneWidget);
-    expect(find.textContaining('CONTROL_TOKEN=dkf_demo1_'), findsOneWidget);
-    expect(find.textContaining('CONTROL_PUBLIC_KEY=ZGVtby'), findsOneWidget);
+    expect(find.text('Ruiru Supermarket is added'), findsOneWidget);
+    final code = tester.widget<SelectableText>(find.byType(SelectableText)).data!;
+    expect(code, matches(RegExp(r'^[346789ABCDEFGHJKMNPQRTUVWXY]{4}(-[346789ABCDEFGHJKMNPQRTUVWXY]{4}){2}$')));
+    expect(find.text('Copy message for WhatsApp'), findsOneWidget);
     await tester.tap(find.text('Done'));
     await settle(tester);
     expect(find.text('Ruiru Supermarket'), findsOneWidget);
+    expect(find.text('Waiting for sign-up'), findsWidgets);
+  });
+
+  testWidgets('a shop page shows sign-up and copy warnings', (tester) async {
+    final c = await pumpConsole(tester, const Size(1440, 1400));
+    await signIn(tester);
+
+    // Not activated yet: a code was sent.
+    await go(tester, c, '/shops/demo-shop-6');
+    expect(find.text('Sign-up'), findsOneWidget);
+    expect(find.textContaining('Code ending Q9XP sent'), findsOneWidget);
+    await tester.tap(find.text('New sign-up code'));
+    await settle(tester);
+    expect(find.text('Sign-up code for Karen Butchery'), findsOneWidget);
+    await tester.tap(find.text('Done'));
+    await settle(tester);
+    expect(find.textContaining('Code ending Q9XP'), findsNothing, reason: 'the new code replaced it');
+
+    // The wines shop seems to be running on two servers.
+    await go(tester, c, '/shops/demo-shop-3');
+    expect(find.text('Activated'), findsOneWidget);
+    expect(find.text('Running on two servers?'), findsOneWidget);
+    await tester.tap(find.text('It’s fine, dismiss'));
+    await settle(tester);
+    expect(find.text('Running on two servers?'), findsNothing);
+
+    // A new code for an activated shop warns first.
+    await tester.tap(find.text('New sign-up code'));
+    await settle(tester);
+    expect(find.text('New sign-up code?'), findsOneWidget);
+    await tester.tap(find.text('Make code'));
+    await settle(tester);
+    expect(find.text('Sign-up code for Westlands Wines & Spirits'), findsOneWidget);
   });
 
   testWidgets('plans and billing: record a payment, upgrade, switch a feature', (tester) async {

@@ -27,7 +27,10 @@ type Manager struct {
 	loc *time.Location
 	now func() time.Time
 
-	mu       sync.RWMutex
+	mu sync.RWMutex
+	// awaiting: connected to a control plane but not activated yet. The till
+	// and the dashboard stay locked until the owner enters a sign-up code.
+	awaiting bool
 	current  license.Entitlement
 	verified bool
 	maxSeen  time.Time
@@ -45,12 +48,61 @@ func NewManager(pool *pgxpool.Pool, pub ed25519.PublicKey, loc *time.Location) *
 }
 
 // Managed reports whether a control plane governs this shop.
-func (m *Manager) Managed() bool { return m.pub != nil }
+func (m *Manager) Managed() bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.pub != nil || m.awaiting
+}
+
+// AwaitActivation marks a shop that has a control plane but no token yet.
+func (m *Manager) AwaitActivation() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.awaiting, m.current, m.verified = true, license.Pending(), false
+}
+
+// Awaiting reports whether the shop still needs activating.
+func (m *Manager) Awaiting() bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.awaiting
+}
+
+// Activated switches the shop to the control plane that just activated it:
+// pub verifies its entitlements from now on (unless one is already set,
+// as release builds pin it), and first is the first of them.
+func (m *Manager) Activated(ctx context.Context, pub ed25519.PublicKey, first license.Signed) error {
+	m.mu.Lock()
+	if m.pub == nil {
+		m.pub = pub
+	}
+	m.awaiting = false
+	m.mu.Unlock()
+	return m.Save(ctx, first)
+}
+
+// Disconnected is the control plane saying this server is no longer the
+// shop's (it was set up on another computer, or removed): it locks until
+// activated again.
+func (m *Manager) Disconnected(ctx context.Context) {
+	if _, err := m.pool.Exec(ctx, `DELETE FROM license WHERE id = 1`); err != nil {
+		slog.Warn("forget license", "err", err)
+	}
+	m.AwaitActivation()
+}
+
+// key is the key entitlements are verified with, or nil.
+func (m *Manager) key() ed25519.PublicKey {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.pub
+}
 
 // Load reads the stored entitlement. A stored one that no longer verifies
 // (edited, or signed by another key) is ignored.
 func (m *Manager) Load(ctx context.Context) error {
-	if m.pub == nil {
+	pub := m.key()
+	if pub == nil {
 		return nil
 	}
 	var s license.Signed
@@ -66,7 +118,7 @@ func (m *Manager) Load(ctx context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.maxSeen, m.saved = maxSeen, maxSeen
-	e, err := s.Verify(m.pub)
+	e, err := s.Verify(pub)
 	if err != nil {
 		slog.Warn("stored entitlement rejected; running on Basic until the control plane sends a new one", "err", err)
 		return nil
@@ -77,10 +129,11 @@ func (m *Manager) Load(ctx context.Context) error {
 
 // Save verifies and stores an entitlement from the control plane.
 func (m *Manager) Save(ctx context.Context, s license.Signed) error {
-	if m.pub == nil {
+	pub := m.key()
+	if pub == nil {
 		return nil
 	}
-	e, err := s.Verify(m.pub)
+	e, err := s.Verify(pub)
 	if err != nil {
 		return err
 	}
@@ -119,7 +172,7 @@ func (m *Manager) clock() time.Time {
 
 // Persist writes the clock's high-water mark, at most every few minutes.
 func (m *Manager) Persist(ctx context.Context) {
-	if m.pub == nil {
+	if m.key() == nil {
 		return
 	}
 	clock := m.clock()
@@ -142,9 +195,12 @@ func (m *Manager) Persist(ctx context.Context) {
 func (m *Manager) State() license.State {
 	clock := m.clock()
 	m.mu.RLock()
-	e, verified := m.current, m.verified
+	e, verified, awaiting := m.current, m.verified, m.awaiting
 	m.mu.RUnlock()
 	s := e.Evaluate(clock, m.loc)
 	s.Verified = verified
+	if awaiting {
+		s.Billing, s.Locked, s.Managed, s.DaysLeft, s.LocksOn = license.BillingNotActivated, true, true, nil, ""
+	}
 	return s
 }

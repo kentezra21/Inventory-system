@@ -51,6 +51,13 @@ type Installation struct {
 	Errors24h    int             `json:"errors_24h"`
 	OpenIncident *Incident       `json:"open_incident"`
 
+	// Set up with a sign-up code (or connected by hand before codes existed).
+	ActivatedAt   *time.Time  `json:"activated_at"`
+	ActivatedFrom string      `json:"activated_from"`
+	SignupCode    *SignupCode `json:"signup_code"` // the latest one
+	// Set when two servers seem to be using this shop's licence.
+	CloneSuspectedAt *time.Time `json:"clone_suspected_at"`
+
 	Subscription Subscription  `json:"subscription"`
 	License      license.State `json:"license"` // the effective entitlement, evaluated now
 	DevicesInUse int           `json:"devices_in_use"`
@@ -152,8 +159,12 @@ const selectInstallation = `
 	                 WHERE e.installation_id = i.id AND e.last_at > $1::timestamptz - interval '24 hours'), 0)::int,
 	       o.id, o.reason, o.started_at,
 	       i.plan, i.features, i.max_devices, to_char(i.paid_until, 'YYYY-MM-DD'), i.grace_days, i.suspended,
-	       i.billing_note, i.devices_in_use, i.shop_billing
+	       i.billing_note, i.devices_in_use, i.shop_billing,
+	       i.activated_at, i.activated_from, i.clone_suspected_at,
+	       c.hint, c.created_at, c.expires_at, c.used_at
 	FROM installations i
+	LEFT JOIN LATERAL (SELECT hint, created_at, expires_at, used_at FROM signup_codes
+	                   WHERE installation_id = i.id ORDER BY created_at DESC LIMIT 1) c ON true
 	LEFT JOIN incidents o ON o.installation_id = i.id AND o.ended_at IS NULL`
 
 func installationQuery() string {
@@ -169,13 +180,20 @@ func (s *Store) scanInstallation(row pgx.Row, now time.Time) (Installation, erro
 	var openID *int64
 	var openReason *string
 	var openStart *time.Time
+	var codeHint *string
+	var codeCreated, codeExpires, codeUsed *time.Time
 	err := row.Scan(&i.ID, &i.Name, &i.Contact, &i.Status, &i.StatusSince, &i.FirstSeenAt, &i.LastSeenAt, &i.Version,
 		&i.StartedAt, &i.DBOK, &i.DBLatencyMS, &usage, &i.CreatedAt, &i.Uptime24h, &i.Uptime30d, &i.Errors24h,
 		&openID, &openReason, &openStart,
 		&sub.Plan, &overrides, &sub.MaxDevices, &sub.PaidUntil, &sub.GraceDays, &sub.Suspended, &sub.Note,
-		&i.DevicesInUse, &i.ShopBilling)
+		&i.DevicesInUse, &i.ShopBilling,
+		&i.ActivatedAt, &i.ActivatedFrom, &i.CloneSuspectedAt,
+		&codeHint, &codeCreated, &codeExpires, &codeUsed)
 	if err != nil {
 		return i, err
+	}
+	if codeHint != nil {
+		i.SignupCode = &SignupCode{Hint: *codeHint, CreatedAt: *codeCreated, ExpiresAt: *codeExpires, UsedAt: codeUsed}
 	}
 	sub.Overrides = map[license.Feature]bool{}
 	_ = json.Unmarshal(overrides, &sub.Overrides)
@@ -228,7 +246,7 @@ func (s *Store) UpdateInstallation(ctx context.Context, id uuid.UUID, name, cont
 }
 
 func (s *Store) RotateToken(ctx context.Context, id uuid.UUID, tokenHash string) error {
-	return affected(s.pool.Exec(ctx, `UPDATE installations SET token_hash = $2 WHERE id = $1`, id, tokenHash))
+	return affected(s.pool.Exec(ctx, `UPDATE installations SET token_hash = $2, activated_at = COALESCE(activated_at, now()), started_at = NULL, overlap_since = NULL, overlap_strikes = 0, clone_suspected_at = NULL WHERE id = $1`, id, tokenHash))
 }
 
 func (s *Store) DeleteInstallation(ctx context.Context, id uuid.UUID) error {
@@ -249,10 +267,19 @@ func affected(tag interface{ RowsAffected() int64 }, err error) error {
 
 // RecordHeartbeat stores a heartbeat from the installation holding tokenHash.
 // It returns the installation and, when its status changed, the transition.
-func (s *Store) RecordHeartbeat(ctx context.Context, tokenHash string, hb telemetry.Heartbeat, now time.Time) (uuid.UUID, *Transition, error) {
+//
+// clone is true the moment the installation starts to look like it's running
+// on two servers at once: heartbeats keep arriving from a server process
+// older than the newest one seen.
+func (s *Store) RecordHeartbeat(ctx context.Context, tokenHash string, hb telemetry.Heartbeat, now time.Time) (id uuid.UUID, t *Transition, clone bool, err error) {
+	id, t, clone, err = s.recordHeartbeat(ctx, tokenHash, hb, now)
+	return
+}
+
+func (s *Store) recordHeartbeat(ctx context.Context, tokenHash string, hb telemetry.Heartbeat, now time.Time) (uuid.UUID, *Transition, bool, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return uuid.Nil, nil, err
+		return uuid.Nil, nil, false, err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
 
@@ -260,13 +287,17 @@ func (s *Store) RecordHeartbeat(ctx context.Context, tokenHash string, hb teleme
 	var name string
 	var from Status
 	var since time.Time
-	err = tx.QueryRow(ctx, `SELECT id, name, status, status_since FROM installations WHERE token_hash = $1 FOR UPDATE`, tokenHash).
-		Scan(&id, &name, &from, &since)
+	var newest, overlapSince, suspected *time.Time
+	var strikes int
+	err = tx.QueryRow(ctx, `
+		SELECT id, name, status, status_since, started_at, overlap_since, overlap_strikes, clone_suspected_at
+		FROM installations WHERE token_hash = $1 FOR UPDATE`, tokenHash).
+		Scan(&id, &name, &from, &since, &newest, &overlapSince, &strikes, &suspected)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return uuid.Nil, nil, ErrUnknownToken
+		return uuid.Nil, nil, false, ErrUnknownToken
 	}
 	if err != nil {
-		return uuid.Nil, nil, err
+		return uuid.Nil, nil, false, err
 	}
 
 	to := StatusUp
@@ -275,20 +306,36 @@ func (s *Store) RecordHeartbeat(ctx context.Context, tokenHash string, hb teleme
 	}
 	usage, err := json.Marshal(hb.Usage)
 	if err != nil {
-		return uuid.Nil, nil, err
+		return uuid.Nil, nil, false, err
 	}
 	var started *time.Time
 	if !hb.StartedAt.IsZero() {
 		started = &hb.StartedAt
 	}
+	// A process that started before the newest one seen is still running:
+	// two servers share this token (or one is restarting).
+	clone := false
+	if started != nil && newest != nil && started.Before(newest.Add(-2*time.Second)) {
+		if overlapSince == nil || now.Sub(*overlapSince) > time.Hour {
+			overlapSince, strikes = &now, 0
+		}
+		strikes++
+		if strikes >= overlapStrikes && suspected == nil {
+			suspected, clone = &now, true
+		}
+	}
+	if newest != nil && (started == nil || started.Before(*newest)) {
+		started = newest // show the newest process's start
+	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE installations
 		SET last_seen_at = $2, first_seen_at = COALESCE(first_seen_at, $2), version = $3, started_at = $4,
 		    db_ok = $5, db_latency_ms = $6, usage = $7, status = $8,
-		    status_since = CASE WHEN status <> $8 THEN $2 ELSE status_since END
+		    status_since = CASE WHEN status <> $8 THEN $2 ELSE status_since END,
+		    overlap_since = $9, overlap_strikes = $10, clone_suspected_at = $11
 		WHERE id = $1`,
-		id, now, hb.Version, started, hb.DBOK, hb.DBLatency, usage, to); err != nil {
-		return uuid.Nil, nil, err
+		id, now, hb.Version, started, hb.DBOK, hb.DBLatency, usage, to, overlapSince, strikes, suspected); err != nil {
+		return uuid.Nil, nil, false, err
 	}
 
 	var t *Transition
@@ -298,7 +345,7 @@ func (s *Store) RecordHeartbeat(ctx context.Context, tokenHash string, hb teleme
 		case StatusDown:
 			t.Reason = "database_down"
 			if err := openIncident(ctx, tx, id, t.Reason, now); err != nil {
-				return uuid.Nil, nil, err
+				return uuid.Nil, nil, false, err
 			}
 		case StatusUp:
 			var start time.Time
@@ -308,7 +355,7 @@ func (s *Store) RecordHeartbeat(ctx context.Context, tokenHash string, hb teleme
 			if err == nil {
 				t.Down = now.Sub(start)
 			} else if !errors.Is(err, pgx.ErrNoRows) {
-				return uuid.Nil, nil, err
+				return uuid.Nil, nil, false, err
 			}
 		}
 	}
@@ -325,7 +372,7 @@ func (s *Store) RecordHeartbeat(ctx context.Context, tokenHash string, hb teleme
 		  pings_today = EXCLUDED.pings_today, sales_today = EXCLUDED.sales_today,
 		  heartbeats = usage_hourly.heartbeats + 1`,
 		id, now, u.ActivePOS, u.ActiveInventory, u.TodayPOS, u.TodayInventory, u.PingsToday, u.SalesToday); err != nil {
-		return uuid.Nil, nil, err
+		return uuid.Nil, nil, false, err
 	}
 
 	if len(hb.Events) > 0 {
@@ -339,10 +386,10 @@ func (s *Store) RecordHeartbeat(ctx context.Context, tokenHash string, hb teleme
 				id, e.ID, e.App, e.Kind, e.Message, max(e.Count, 1), e.Platform, e.AppVersion, e.FirstAt, e.LastAt)
 		}
 		if err := tx.SendBatch(ctx, batch).Close(); err != nil {
-			return uuid.Nil, nil, err
+			return uuid.Nil, nil, false, err
 		}
 	}
-	return id, t, tx.Commit(ctx)
+	return id, t, clone, tx.Commit(ctx)
 }
 
 func openIncident(ctx context.Context, tx pgx.Tx, id uuid.UUID, reason string, at time.Time) error {

@@ -13,6 +13,7 @@ import (
 	"time"
 	_ "time/tzdata" // the distroless image has no zoneinfo
 
+	"github.com/kentezra21/inventory-system/backend/internal/activation"
 	"github.com/kentezra21/inventory-system/backend/internal/auth"
 	"github.com/kentezra21/inventory-system/backend/internal/config"
 	"github.com/kentezra21/inventory-system/backend/internal/db"
@@ -51,9 +52,21 @@ func run() error {
 		return err
 	}
 
+	// The key licences are verified with: built in (release builds), from
+	// CONTROL_PUBLIC_KEY, or received when the shop was activated.
 	var pub ed25519.PublicKey
-	if cfg.ControlPublicKey != "" {
-		if pub, err = license.ParsePublicKey(cfg.ControlPublicKey); err != nil {
+	key := cfg.ControlPublicKey
+	if key == "" && cfg.ControlURL != "" {
+		link, err := activation.LoadLink(ctx, pool)
+		if err != nil {
+			return err
+		}
+		if link != nil {
+			key = link.PublicKey
+		}
+	}
+	if key != "" {
+		if pub, err = license.ParsePublicKey(key); err != nil {
 			return err
 		}
 	}
@@ -61,7 +74,7 @@ func run() error {
 	if err := lic.Load(ctx); err != nil {
 		return err
 	}
-	slog.Info("license", "plan", lic.State().Plan, "billing", lic.State().Billing)
+	slog.Info("license", "plan", lic.State().Plan, "billing", lic.State().Billing, "pinned", cfg.ControlPinned)
 
 	srv := &http.Server{
 		Addr:              cfg.Addr,

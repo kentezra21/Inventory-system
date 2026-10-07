@@ -5,6 +5,7 @@
 - [Plans, billing and licensing](plans.md): Basic and Pro, feature switches, due dates and locks, scanning devices
 - [Pro features, stock capture and VAT](pro-features.md): insights, expiry, receipt archive, capture mode, VAT on receipts
 - [Receipt printing](receipt-printing.md): receipt details, thermal printers (network, USB, Bluetooth), the print dialog, reprints
+- [Signing up shops](signup.md): sign-up codes, moving a shop, and what keeps copies paid for
 - [Minimum requirements](requirements.md): PCs, phones and servers
 
 ## Backend

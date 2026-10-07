@@ -229,8 +229,10 @@ class ShopStatusLine extends StatelessWidget {
         'Down for ${span(DateTime.now().difference(shop.openIncident?.startedAt ?? shop.statusSince))}'
             ' · ${shop.openIncident?.reasonText ?? 'No heartbeat'}',
       ),
+      ShopStatus.pending when !shop.activated => (StatusColors.pending(context), 'Waiting for sign-up'),
       ShopStatus.pending => (StatusColors.pending(context), 'Waiting for its first heartbeat'),
     };
+    final copied = shop.cloneSuspectedAt != null;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -246,6 +248,13 @@ class ShopStatusLine extends StatelessWidget {
             ),
           ),
         ),
+        if (copied) ...[
+          const SizedBox(width: 6),
+          Tooltip(
+            message: 'Two servers seem to be using this shop’s licence',
+            child: Icon(Icons.warning_amber_rounded, size: large ? 18 : 16, color: theme.colorScheme.error),
+          ),
+        ],
       ],
     );
   }

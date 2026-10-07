@@ -21,12 +21,20 @@ enum Billing {
   active,
   grace,
   locked,
-  suspended;
+  suspended,
+
+  /// Connected to Dukaflow but not activated with a sign-up code yet.
+  notActivated,
+
+  /// The shop's server hasn't reached Dukaflow for a month.
+  offline;
 
   static Billing parse(Object? v) => switch (v) {
     'grace' => grace,
     'locked' => locked,
     'suspended' => suspended,
+    'not_activated' => notActivated,
+    'offline' => offline,
     _ => active,
   };
 }
@@ -104,7 +112,7 @@ class LicenseInfo {
   final String shopName;
 
   bool get isPro => plan == 'pro' || plan == 'unmanaged';
-  bool get locked => billing == Billing.locked || billing == Billing.suspended;
+  bool get locked => billing != Billing.active && billing != Billing.grace;
   bool get inGrace => billing == Billing.grace;
 
   /// Unmanaged shops have every feature.
@@ -168,6 +176,18 @@ class LicenseApi {
     (j['max'] as num?)?.toInt() ?? 0,
   );
 
+  /// Whether this shop has been activated with a sign-up code.
+  Future<ActivationStatus> activation() => _call(() async {
+    final res = await _dio.get<Map<String, dynamic>>('/activation');
+    return ActivationStatus.fromJson(res.data!);
+  });
+
+  /// Activates the shop with the sign-up code from Dukaflow (owners and admins).
+  Future<ActivationStatus> activate(String code) => _call(() async {
+    final res = await _dio.post<Map<String, dynamic>>('/activation', data: {'code': code.trim()});
+    return ActivationStatus.fromJson(res.data!);
+  });
+
   Future<T> _call<T>(Future<T> Function() fn) async {
     try {
       return await fn();
@@ -175,6 +195,35 @@ class LicenseApi {
       throw ApiException.fromDio(e);
     }
   }
+}
+
+/// How the shop's server is connected to Dukaflow.
+class ActivationStatus {
+  const ActivationStatus({required this.state, this.shopName = '', this.activatedAt, this.manual = false});
+
+  factory ActivationStatus.fromJson(Map<String, dynamic> j) => ActivationStatus(
+    state: j['state'] as String? ?? 'unmanaged',
+    shopName: j['shop_name'] as String? ?? '',
+    activatedAt: j['activated_at'] == null ? null : DateTime.parse(j['activated_at'] as String).toLocal(),
+    manual: j['manual'] as bool? ?? false,
+  );
+
+  /// `unmanaged`, `needs_activation` or `activated`.
+  final String state;
+  final String shopName;
+  final DateTime? activatedAt;
+  final bool manual;
+
+  bool get activated => state == 'activated';
+}
+
+/// Formats what the person types as a sign-up code: upper case, letters and
+/// digits only, in groups of four ("k7qm4x" → "K7QM-4X").
+String formatSignupCode(String input) {
+  final clean = input.toUpperCase().replaceAll(RegExp('[^A-Z0-9]'), '');
+  final cut = clean.length > 12 ? clean.substring(0, 12) : clean;
+  final groups = [for (var i = 0; i < cut.length; i += 4) cut.substring(i, i + 4 > cut.length ? cut.length : i + 4)];
+  return groups.join('-');
 }
 
 /// This install's id, sent with every request so the server knows which

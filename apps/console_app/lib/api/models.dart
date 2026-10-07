@@ -118,6 +118,10 @@ class Installation {
     this.subscription = const Subscription(),
     this.license = const LicenseState(),
     this.devicesInUse = 0,
+    this.activatedAt,
+    this.activatedFrom = '',
+    this.signupCode,
+    this.cloneSuspectedAt,
   });
 
   factory Installation.fromJson(Map<String, dynamic> j) => Installation(
@@ -141,6 +145,10 @@ class Installation {
     subscription: Subscription.fromJson(_map(j['subscription'])),
     license: LicenseState.fromJson(_map(j['license'])),
     devicesInUse: _int(j['devices_in_use']),
+    activatedAt: _time(j['activated_at']),
+    activatedFrom: j['activated_from'] as String? ?? '',
+    signupCode: j['signup_code'] == null ? null : SignupCodeInfo.fromJson(_map(j['signup_code'])),
+    cloneSuspectedAt: _time(j['clone_suspected_at']),
   );
 
   final String id;
@@ -169,6 +177,51 @@ class Installation {
 
   /// Scanning devices the shop has set up, as it last reported.
   final int devicesInUse;
+
+  /// When the shop's server used its sign-up code; null until then.
+  final DateTime? activatedAt;
+
+  /// The address it activated from.
+  final String activatedFrom;
+
+  /// The latest sign-up code (never the code itself).
+  final SignupCodeInfo? signupCode;
+
+  /// Set when two servers seem to be using this shop's licence.
+  final DateTime? cloneSuspectedAt;
+
+  bool get activated => activatedAt != null;
+}
+
+/// What the console knows about a sign-up code after showing it once.
+class SignupCodeInfo {
+  const SignupCodeInfo({required this.hint, required this.createdAt, required this.expiresAt, this.usedAt});
+
+  factory SignupCodeInfo.fromJson(Map<String, dynamic> j) => SignupCodeInfo(
+    hint: j['hint'] as String? ?? '',
+    createdAt: _time(j['created_at'])!,
+    expiresAt: _time(j['expires_at'])!,
+    usedAt: _time(j['used_at']),
+  );
+
+  /// The last four characters.
+  final String hint;
+  final DateTime createdAt;
+  final DateTime expiresAt;
+  final DateTime? usedAt;
+
+  bool expiredAt(DateTime now) => usedAt == null && !now.isBefore(expiresAt);
+}
+
+/// A sign-up code as created: shown once.
+class NewSignupCode {
+  const NewSignupCode({required this.code, required this.expiresAt});
+
+  factory NewSignupCode.fromJson(Map<String, dynamic> j) =>
+      NewSignupCode(code: j['signup_code'] as String, expiresAt: _time(j['expires_at'])!);
+
+  final String code;
+  final DateTime expiresAt;
 }
 
 class DayUsage {

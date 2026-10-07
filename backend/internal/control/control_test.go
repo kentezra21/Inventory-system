@@ -99,14 +99,14 @@ func TestOutageLifecycleAndUptime(t *testing.T) {
 		Events: []telemetry.Event{{ID: 1, App: "pos", Kind: "network_error", Message: "Connection timed out", Count: 4,
 			Platform: "android", AppVersion: "1.0.0", FirstAt: t0, LastAt: t0}}}
 
-	_, tr, err := s.RecordHeartbeat(ctx, HashToken(token), hb, t0)
+	_, tr, _, err := s.RecordHeartbeat(ctx, HashToken(token), hb, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if tr == nil || tr.From != StatusPending || tr.To != StatusUp {
 		t.Fatalf("first heartbeat should bring it up: %+v", tr)
 	}
-	if _, _, err := s.RecordHeartbeat(ctx, "nope", hb, t0); err != ErrUnknownToken {
+	if _, _, _, err := s.RecordHeartbeat(ctx, "nope", hb, t0); err != ErrUnknownToken {
 		t.Fatalf("unknown token: %v", err)
 	}
 
@@ -127,7 +127,7 @@ func TestOutageLifecycleAndUptime(t *testing.T) {
 
 	// Back 30 minutes after it went quiet. The same event resent is ignored.
 	back := t0.Add(30 * time.Minute)
-	_, tr, err = s.RecordHeartbeat(ctx, HashToken(token), hb, back)
+	_, tr, _, err = s.RecordHeartbeat(ctx, HashToken(token), hb, back)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,11 +137,11 @@ func TestOutageLifecycleAndUptime(t *testing.T) {
 
 	// A database failure is an outage too, ended by the next healthy heartbeat.
 	hb.DBOK, hb.Events = false, nil
-	if _, tr, err = s.RecordHeartbeat(ctx, HashToken(token), hb, back.Add(time.Minute)); err != nil || tr.Reason != "database_down" {
+	if _, tr, _, err = s.RecordHeartbeat(ctx, HashToken(token), hb, back.Add(time.Minute)); err != nil || tr.Reason != "database_down" {
 		t.Fatalf("database down: %+v %v", tr, err)
 	}
 	hb.DBOK = true
-	if _, tr, err = s.RecordHeartbeat(ctx, HashToken(token), hb, back.Add(3*time.Minute)); err != nil || tr.To != StatusUp {
+	if _, tr, _, err = s.RecordHeartbeat(ctx, HashToken(token), hb, back.Add(3*time.Minute)); err != nil || tr.To != StatusUp {
 		t.Fatalf("database back: %+v %v", tr, err)
 	}
 
@@ -251,12 +251,27 @@ func TestConsoleAPI(t *testing.T) {
 	dev := login["access_token"].(string)
 
 	code, created := call("POST", "/control/v1/installations", dev, map[string]string{"name": "Mama Mboga Shop", "contact": "Jane"})
-	if code != 201 || !strings.HasPrefix(created["token"].(string), "dkf_") {
+	signup, _ := created["signup_code"].(string)
+	if code != 201 || len(signup) != 14 || created["installation"].(map[string]any)["activated_at"] != nil {
 		t.Fatalf("create: %d %v", code, created)
 	}
-	instToken := created["token"].(string)
 	instID := created["installation"].(map[string]any)["id"].(string)
 	t.Cleanup(func() { call("DELETE", "/control/v1/installations/"+instID, dev, nil) })
+
+	// The shop's server activates with the code, typed loosely; the code then
+	// stops working.
+	if code, bad := call("POST", "/control/v1/activate", "", map[string]string{"code": "AAAA-AAAA-AAAA"}); code != 400 || bad["error"].(map[string]any)["code"] != "invalid_code" {
+		t.Fatalf("wrong code: %d %v", code, bad)
+	}
+	code, act := call("POST", "/control/v1/activate", "", map[string]string{"code": strings.ToLower(strings.ReplaceAll(signup, "-", " ")), "version": "1.0.0"})
+	if code != 200 || !strings.HasPrefix(act["token"].(string), "dkf_") || act["installation_id"] != instID || act["public_key"] == "" || act["entitlement"] == nil {
+		t.Fatalf("activate: %d %v", code, act)
+	}
+	waitFor(t, func() bool { return contains(alerts.titles(), "Mama Mboga Shop is set up") })
+	instToken := act["token"].(string)
+	if code, used := call("POST", "/control/v1/activate", "", map[string]string{"code": signup}); code != 409 || used["error"].(map[string]any)["code"] != "code_used" {
+		t.Fatalf("code reused: %d %v", code, used)
+	}
 
 	// A developer session can't post heartbeats, and an installation token
 	// can't open the console.
@@ -335,6 +350,44 @@ func TestConsoleAPI(t *testing.T) {
 	if code, _ := call("POST", "/control/v1/ingest/heartbeat", instToken, telemetry.Heartbeat{DBOK: true}); code != 401 {
 		t.Fatalf("old token after rotate: %d", code)
 	}
+	newToken := rotated["token"].(string)
+
+	// Two servers on one licence: heartbeats keep coming from a process
+	// older than the newest; after a few, the developer is warned.
+	older, newer := time.Now().Add(-time.Hour), time.Now()
+	call("POST", "/control/v1/ingest/heartbeat", newToken, telemetry.Heartbeat{DBOK: true, StartedAt: newer})
+	for range 3 {
+		call("POST", "/control/v1/ingest/heartbeat", newToken, telemetry.Heartbeat{DBOK: true, StartedAt: older})
+		call("POST", "/control/v1/ingest/heartbeat", newToken, telemetry.Heartbeat{DBOK: true, StartedAt: newer})
+	}
+	waitFor(t, func() bool { return contains(alerts.titles(), "Mama Mboga Shop may be running on two servers") })
+	code, detail = call("GET", "/control/v1/installations/"+instID, dev, nil)
+	if code != 200 || detail["installation"].(map[string]any)["clone_suspected_at"] == nil {
+		t.Fatalf("copy warning: %d %v", code, detail["installation"])
+	}
+	if code, _ := call("POST", "/control/v1/installations/"+instID+"/dismiss-copy-warning", dev, nil); code != 204 {
+		t.Fatalf("dismiss: %d", code)
+	}
+
+	// Moving the shop: a new code, used by the new server, disconnects the old one.
+	code, fresh := call("POST", "/control/v1/installations/"+instID+"/signup-code", dev, nil)
+	if code != 200 || fresh["signup_code"] == signup {
+		t.Fatalf("new code: %d %v", code, fresh)
+	}
+	code, detail = call("GET", "/control/v1/installations/"+instID, dev, nil)
+	if sc := detail["installation"].(map[string]any)["signup_code"].(map[string]any); sc["used_at"] != nil || sc["hint"] != fresh["hint"] {
+		t.Fatalf("latest code in detail: %v", sc)
+	}
+	if code, act = call("POST", "/control/v1/activate", "", map[string]string{"code": fresh["signup_code"].(string)}); code != 200 {
+		t.Fatalf("re-activate: %d %v", code, act)
+	}
+	if code, gone := call("POST", "/control/v1/ingest/heartbeat", newToken, telemetry.Heartbeat{DBOK: true}); code != 401 || gone["error"].(map[string]any)["code"] != "unknown_installation" {
+		t.Fatalf("old server after moving: %d %v", code, gone)
+	}
+	if code, _ := call("POST", "/control/v1/ingest/heartbeat", act["token"].(string), telemetry.Heartbeat{DBOK: true}); code != 200 {
+		t.Fatalf("new server: %d", code)
+	}
+
 	if code, _ := call("POST", "/control/v1/alerts/test", dev, nil); code != 200 {
 		t.Fatalf("test alert: %d", code)
 	}

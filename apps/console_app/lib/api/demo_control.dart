@@ -23,6 +23,22 @@ class DemoControl implements HttpClientAdapter {
   int testAlerts = 0;
 
   String _iso(DateTime t) => t.toUtc().toIso8601String();
+
+  /// A sign-up code for [shop], recorded on it the way the control plane does.
+  Map<String, dynamic> _newCode(Map<String, dynamic> shop) {
+    const alphabet = '346789ABCDEFGHJKMNPQRTUVWXY';
+    final chars = List.generate(12, (_) => alphabet[_rng.nextInt(alphabet.length)]).join();
+    final code = '${chars.substring(0, 4)}-${chars.substring(4, 8)}-${chars.substring(8)}';
+    final expires = _iso(DateTime.now().add(const Duration(days: 7)));
+    shop['signup_code'] = {
+      'hint': chars.substring(8),
+      'created_at': _iso(DateTime.now()),
+      'expires_at': expires,
+      'used_at': null,
+    };
+    return {'signup_code': code, 'expires_at': expires, 'hint': chars.substring(8)};
+  }
+
   String _day(DateTime d) => '${d.year}-${'${d.month}'.padLeft(2, '0')}-${'${d.day}'.padLeft(2, '0')}';
 
   final _payments = <String, List<Map<String, dynamic>>>{};
@@ -129,6 +145,18 @@ class DemoControl implements HttpClientAdapter {
         'uptime_30d': uptime,
         'errors_24h': 0,
         'open_incident': null,
+        'activated_at': status == 'pending' ? null : _iso(_now.subtract(const Duration(days: 60))),
+        'activated_from': status == 'pending' ? '' : '41.90.${10 + i}.${20 + i}',
+        // The new butchery has been sent its code; the wines shop looks shared.
+        'signup_code': status == 'pending'
+            ? {
+                'hint': 'Q9XP',
+                'created_at': _iso(_now.subtract(const Duration(hours: 3))),
+                'expires_at': _iso(_now.add(const Duration(days: 7)).subtract(const Duration(hours: 3))),
+                'used_at': null,
+              }
+            : null,
+        'clone_suspected_at': i == 2 ? _iso(_now.subtract(const Duration(hours: 2))) : null,
       });
     }
     // Outages: the minimart is down right now; a few short ones in the past.
@@ -348,8 +376,18 @@ class DemoControl implements HttpClientAdapter {
           'created_at': _iso(DateTime.now()),
           'errors_24h': 0,
         };
+        final code = _newCode(shop);
         _shops.add(shop);
-        return _json(201, {'installation': _withLicense(shop), 'token': 'dkf_demo${++_tokens}_${'x' * 36}'});
+        return _json(201, {'installation': _withLicense(shop), ...code});
+      case ('POST', ['installations', final id, 'signup-code']):
+        final s = _shops.where((s) => s['id'] == id).firstOrNull;
+        if (s == null) return _err(404, 'installation not found');
+        return _json(200, _newCode(s));
+      case ('POST', ['installations', final id, 'dismiss-copy-warning']):
+        final s = _shops.where((s) => s['id'] == id).firstOrNull;
+        if (s == null) return _err(404, 'installation not found');
+        s['clone_suspected_at'] = null;
+        return ResponseBody.fromString('', 204);
       case ('GET', ['installations', final id]):
         final s = _shops.where((s) => s['id'] == id).firstOrNull;
         if (s == null) return _err(404, 'installation not found');

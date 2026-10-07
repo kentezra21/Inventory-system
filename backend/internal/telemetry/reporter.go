@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -15,6 +16,10 @@ import (
 
 	"github.com/kentezra21/inventory-system/backend/internal/license"
 )
+
+// ErrRevoked means the control plane no longer knows this server's token:
+// the shop was activated on another server, or removed.
+var ErrRevoked = errors.New("installation token revoked")
 
 // Heartbeat is what a shop's API sends the control plane every minute. Its
 // arrival is what tells the developer the shop is up.
@@ -53,6 +58,8 @@ type Reporter struct {
 	interval            time.Duration
 	started             time.Time
 	now                 func() time.Time
+	// OnRevoked runs once if the control plane disowns the token; Run then stops.
+	OnRevoked func()
 }
 
 func NewReporter(controlURL, token, version string, pool *pgxpool.Pool, store *Store, lic Licensing) *Reporter {
@@ -73,7 +80,14 @@ func (r *Reporter) Run(ctx context.Context) {
 	defer t.Stop()
 	failures := 0
 	for {
-		if err := r.Send(ctx); err != nil {
+		err := r.Send(ctx)
+		if errors.Is(err, ErrRevoked) {
+			if r.OnRevoked != nil {
+				r.OnRevoked()
+			}
+			return
+		}
+		if err != nil {
 			failures++
 			// Log the first failure and then every 10th, not one line a minute.
 			if failures == 1 || failures%10 == 0 {
@@ -136,6 +150,17 @@ func (r *Reporter) Send(ctx context.Context) error {
 		return err
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusUnauthorized {
+		var e struct {
+			Error struct {
+				Code string `json:"code"`
+			} `json:"error"`
+		}
+		_ = json.NewDecoder(io.LimitReader(res.Body, 1<<16)).Decode(&e)
+		if e.Error.Code == "unknown_installation" {
+			return ErrRevoked
+		}
+	}
 	if res.StatusCode/100 != 2 {
 		return fmt.Errorf("control plane answered %s", res.Status)
 	}
