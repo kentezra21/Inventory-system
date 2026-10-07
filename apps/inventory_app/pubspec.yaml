@@ -17,6 +17,7 @@ dependencies:
   go_router: ^18.0.2
   fl_chart: ^1.2.0
   flutter_local_notifications: ^22.3.1
+  qr_flutter: ^4.1.0
 
 dev_dependencies:
   flutter_test:

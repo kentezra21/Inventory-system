@@ -34,7 +34,8 @@ console shows it as down otherwise.
 | Option | Minimum |
 |---|---|
 | Separate mini-PC or VPS (Linux, Docker) | 2 CPU cores, 2 GB RAM (4 GB recommended), 20 GB SSD, Ubuntu 24.04 |
-| On the office PC (Windows, Docker Desktop) | Windows 10/11 64-bit with virtualisation and WSL 2, 4 cores, **8 GB RAM**, 20 GB free SSD |
+| On the till or office PC (Windows installer, no Docker; see [installation.md](installation.md)) | Windows 10 (1809) or 11, 64-bit, 2 cores, **4 GB RAM**, 5 GB free disk (SSD recommended) |
+| On the office PC with Docker Desktop (development) | Windows 10/11 64-bit with virtualisation and WSL 2, 4 cores, **8 GB RAM**, 20 GB free SSD |
 
 A UPS (battery backup) for the server and router avoids most outages. A connection of 1 Mbps up and down is enough:
 a heartbeat is a few kilobytes a minute.

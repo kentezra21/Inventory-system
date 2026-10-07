@@ -514,12 +514,13 @@ void main() {
       await tester.enterText(find.widgetWithText(TextField, 'Shop name'), 'Duka Bora');
       await tester.enterText(find.widgetWithText(TextField, 'KRA PIN'), 'P000111222Z');
       await tester.pumpAndSettle();
-      if (name == 'phone')
+      if (name == 'phone') {
         await tester.scrollUntilVisible(
           find.text('PIN: P000111222Z'),
           200,
           scrollable: find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable)).first,
         );
+      }
       expect(find.text('PIN: P000111222Z'), findsOneWidget, reason: 'the preview follows the form');
 
       await tester.scrollUntilVisible(
@@ -536,6 +537,22 @@ void main() {
       expect(saved.taxPin, 'P000111222Z');
     });
   }
+
+  testWidgets('a manager shows QR codes for connecting phones', (tester) async {
+    final c = await pumpApp(tester, const Size(1440, 1000));
+    await signIn(tester, c, 'manager@shop.com');
+    await visit(tester, c, '/dashboard');
+    await tester.tap(find.byTooltip('Shop settings'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Connect a phone'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+    await tester.pumpAndSettle();
+    expect(find.text('http://192.168.1.20:8080/pos/'), findsOneWidget);
+    expect(find.text('http://192.168.1.20:8080/inventory/'), findsOneWidget);
+    await tester.tap(find.text('10.0.0.5:8080'));
+    await tester.pumpAndSettle();
+    expect(find.text('http://10.0.0.5:8080/pos/'), findsOneWidget);
+  });
 
   testWidgets('cashier-level staff do not see receipt details', (tester) async {
     final c = await pumpApp(tester, const Size(390, 844));

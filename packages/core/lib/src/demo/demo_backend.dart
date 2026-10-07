@@ -206,6 +206,12 @@ class DemoBackend implements HttpClientAdapter {
       return _json(200, {'items': _locations});
     }
     if (path == '/inventory/levels' && method == 'GET') return _levels(options.uri.queryParameters);
+    if (method == 'GET' && path == '/connect') {
+      return _json(200, {
+        'urls': ['http://192.168.1.20:8080', 'http://10.0.0.5:8080'],
+        'port': '8080',
+      });
+    }
     if (path == '/settings/receipt') {
       if (method == 'PUT') {
         if (role != 'owner' && role != 'admin' && role != 'manager') return _forbidden();

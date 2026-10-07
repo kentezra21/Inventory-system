@@ -50,5 +50,5 @@ API reference: <http://localhost:8080/docs> (development only).
 
 See [docs/backend/setup.md](docs/backend/setup.md), [docs/frontend/setup.md](docs/frontend/setup.md),
 [docs/console.md](docs/console.md), [docs/plans.md](docs/plans.md), [docs/pro-features.md](docs/pro-features.md),
-[docs/receipt-printing.md](docs/receipt-printing.md), [docs/signup.md](docs/signup.md) and
+[docs/receipt-printing.md](docs/receipt-printing.md), [docs/signup.md](docs/signup.md), [docs/installation.md](docs/installation.md) and
 [docs/requirements.md](docs/requirements.md) for details.

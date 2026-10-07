@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -28,6 +29,7 @@ import (
 	"github.com/kentezra21/inventory-system/backend/internal/sales"
 	"github.com/kentezra21/inventory-system/backend/internal/settings"
 	"github.com/kentezra21/inventory-system/backend/internal/telemetry"
+	"github.com/kentezra21/inventory-system/backend/internal/webapps"
 )
 
 type h = httpx.HandlerFunc
@@ -98,7 +100,14 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, lic *entitl
 		r.Get("/docs", api.ServeDocs)
 	}
 
+	// The installed shop server hands out the POS and Inventory web apps.
+	if cfg.WebDir != "" {
+		webapps.Mount(r, cfg.WebDir)
+	}
+
 	r.Route("/api/v1", func(r chi.Router) {
+		// Where phones on the shop's network can reach this server.
+		r.Method(http.MethodGet, "/connect", webapps.Connect(port(cfg.Addr)))
 		r.Method(http.MethodPost, "/auth/login", h(authH.Login))
 		r.Method(http.MethodPost, "/auth/refresh", h(authH.Refresh))
 
@@ -214,4 +223,12 @@ func requestLogger(next http.Handler) http.Handler {
 			"request_id", middleware.GetReqID(r.Context()),
 		)
 	})
+}
+
+// port is the port in a listen address like ":8080".
+func port(addr string) string {
+	if i := strings.LastIndex(addr, ":"); i >= 0 {
+		return addr[i+1:]
+	}
+	return "8080"
 }

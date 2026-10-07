@@ -22,3 +22,5 @@ coverage/
 backend/bin/
 *.test
 *.out
+installer/.cache/
+installer/out/

@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../ui/format.dart';
 import '../alerts/stock_alerts.dart';
+import '../settings/connect_phone_page.dart';
 import '../settings/receipt_settings_page.dart';
 
 class _Dest {
@@ -225,6 +226,10 @@ List<PopupMenuEntry<void>> _settingsItems(BuildContext context) => [
   PopupMenuItem(
     onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const ReceiptSettingsPage())),
     child: const Row(children: [Icon(Icons.receipt_outlined, size: 18), SizedBox(width: 12), Text('Receipt details')]),
+  ),
+  PopupMenuItem(
+    onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const ConnectPhonePage())),
+    child: const Row(children: [Icon(Icons.qr_code_2_rounded, size: 18), SizedBox(width: 12), Text('Connect a phone')]),
   ),
 ];
 

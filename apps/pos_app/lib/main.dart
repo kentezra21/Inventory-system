@@ -10,6 +10,8 @@ Future<void> main() async {
   // Network failures and crashes go to the developer console via the shop's server.
   // The server limits which devices may scan; it knows them by this id.
   await container.read(deviceIdentityProvider).load();
+  // Phones and PCs remember which shop server they were set up with.
+  await container.read(serverAddressProvider.notifier).load();
   container.read(telemetryProvider)
     ?..captureErrors()
     ..start();

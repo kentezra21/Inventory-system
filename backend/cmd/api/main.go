@@ -5,6 +5,8 @@ import (
 	"context"
 	"crypto/ed25519"
 	"errors"
+	"flag"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -22,22 +24,64 @@ import (
 	"github.com/kentezra21/inventory-system/backend/internal/server"
 )
 
+// serviceName is the Windows service the shop installer registers.
+const serviceName = "Dukaflow"
+
 func main() {
-	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
-	if err := run(); err != nil {
+	// -config reads settings from a KEY=VALUE file (the Windows installer
+	// writes one); the environment still wins over it.
+	configFile := flag.String("config", os.Getenv("DUKAFLOW_CONFIG"), "settings file (KEY=VALUE lines)")
+	flag.Parse()
+	if *configFile != "" {
+		if err := config.LoadFile(*configFile); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	}
+	closeLog := setupLogging(os.Getenv("LOG_FILE"))
+	defer closeLog()
+
+	if isService() {
+		// Started by Windows: run until the service is stopped.
+		if err := runService(serviceName, run); err != nil {
+			slog.Error("fatal", "err", err)
+			os.Exit(1)
+		}
+		return
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx); err != nil {
 		slog.Error("fatal", "err", err)
 		os.Exit(1)
 	}
 }
 
-func run() error {
+// setupLogging logs JSON to stdout, or to a file (kept below 10 MB by
+// starting afresh) when the server runs as a service with no console.
+func setupLogging(path string) func() {
+	if path == "" {
+		slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+		return func() {}
+	}
+	if fi, err := os.Stat(path); err == nil && fi.Size() > 10<<20 {
+		_ = os.Rename(path, path+".old")
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+		slog.Warn("log file", "err", err)
+		return func() {}
+	}
+	slog.SetDefault(slog.New(slog.NewJSONHandler(f, nil)))
+	return func() { _ = f.Close() }
+}
+
+func run(ctx context.Context) error {
 	cfg, err := config.Load()
 	if err != nil {
 		return err
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	if err := db.Migrate(cfg.DatabaseURL); err != nil {
 		return err
@@ -48,7 +92,7 @@ func run() error {
 	}
 	defer pool.Close()
 
-	if err := auth.EnsureOwner(ctx, auth.NewStore(pool), cfg.SeedOwnerEmail, cfg.SeedOwnerPassword); err != nil {
+	if err := auth.EnsureOwner(ctx, auth.NewStore(pool), cfg.SeedOwnerEmail, cfg.SeedOwnerPassword, cfg.SeedOwnerName); err != nil {
 		return err
 	}
 

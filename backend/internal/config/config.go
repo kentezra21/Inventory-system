@@ -2,6 +2,7 @@
 package config
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
 	"os"
@@ -19,6 +20,9 @@ import (
 var (
 	buildControlURL       string
 	buildControlPublicKey string
+	// buildVersion is the release's version, set by the installer build;
+	// APP_VERSION overrides it.
+	buildVersion = "dev"
 )
 
 type Config struct {
@@ -31,6 +35,7 @@ type Config struct {
 	CORSOrigins       []string
 	SeedOwnerEmail    string
 	SeedOwnerPassword string
+	SeedOwnerName     string
 
 	// Version is this build's version, reported to the control plane.
 	Version string
@@ -48,6 +53,10 @@ type Config struct {
 	ControlPinned bool
 	// Location is the shop's time zone: billing days are counted in it.
 	Location *time.Location
+	// WebDir holds the POS and Inventory web apps (pos/, inventory/) the
+	// server hands out itself, as the Windows installer sets it up. Empty
+	// serves only the API.
+	WebDir string
 }
 
 func Load() (Config, error) {
@@ -59,10 +68,12 @@ func Load() (Config, error) {
 		CORSOrigins:       splitList(getenv("CORS_ORIGINS", "*")),
 		SeedOwnerEmail:    os.Getenv("SEED_OWNER_EMAIL"),
 		SeedOwnerPassword: os.Getenv("SEED_OWNER_PASSWORD"),
-		Version:           getenv("APP_VERSION", "dev"),
+		SeedOwnerName:     os.Getenv("SEED_OWNER_NAME"),
+		Version:           getenv("APP_VERSION", buildVersion),
 		ControlURL:        strings.TrimRight(os.Getenv("CONTROL_URL"), "/"),
 		ControlToken:      os.Getenv("CONTROL_TOKEN"),
 		ControlPublicKey:  strings.TrimSpace(os.Getenv("CONTROL_PUBLIC_KEY")),
+		WebDir:            os.Getenv("WEB_DIR"),
 	}
 
 	var err error
@@ -95,6 +106,41 @@ func Load() (Config, error) {
 }
 
 func (c Config) IsProduction() bool { return c.Env == "production" }
+
+// bom is the byte-order mark Notepad may put at the start of a file.
+const bom = string(rune(0xFEFF))
+
+// LoadFile sets environment variables from a file of KEY=VALUE lines
+// (blank lines and # comments skipped, optional quotes removed). Variables
+// already set in the environment are kept.
+func LoadFile(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("settings file: %w", err)
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	for n := 1; sc.Scan(); n++ {
+		line := strings.TrimSpace(strings.TrimPrefix(sc.Text(), bom))
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		key, value, ok := strings.Cut(line, "=")
+		if !ok {
+			return fmt.Errorf("settings file %s line %d: expected KEY=VALUE", path, n)
+		}
+		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
+		if q := value; len(q) >= 2 && (q[0] == '"' || q[0] == 0x27) && q[len(q)-1] == q[0] {
+			value = value[1 : len(value)-1]
+		}
+		if _, set := os.LookupEnv(key); !set {
+			if err := os.Setenv(key, value); err != nil {
+				return err
+			}
+		}
+	}
+	return sc.Err()
+}
 
 func getenv(key, fallback string) string {
 	if v, ok := os.LookupEnv(key); ok && v != "" {

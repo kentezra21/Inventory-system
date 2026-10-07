@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/api_exception.dart';
+import '../api/server_address.dart';
 import '../auth/providers.dart';
 import '../config.dart';
+import 'server_picker.dart';
 import 'widgets.dart';
 
 /// Email/password sign-in shared by both apps. On success the auth
@@ -126,6 +128,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
               ),
               const SizedBox(height: 20),
             ],
+            if (ServerAddress.changeable) ...[const ServerPicker(), const SizedBox(height: 20)],
             _FieldLabel('Email'),
             TextFormField(
               controller: _email,

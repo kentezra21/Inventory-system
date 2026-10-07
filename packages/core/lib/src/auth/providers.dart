@@ -9,6 +9,7 @@ import '../api/insights_api.dart';
 import '../api/inventory_api.dart';
 import '../api/products_api.dart';
 import '../api/sales_api.dart';
+import '../api/server_address.dart';
 import '../api/settings_api.dart';
 import '../api/sync_api.dart';
 import '../config.dart';
@@ -20,7 +21,7 @@ import '../telemetry/telemetry.dart';
 import 'session_store.dart';
 
 /// Backend origin, e.g. `http://localhost:8080`. Override in tests.
-final apiBaseUrlProvider = Provider<String>((ref) => ApiConfig.baseUrl);
+final apiBaseUrlProvider = Provider<String>((ref) => ref.watch(serverAddressProvider));
 
 // Demo sessions are stored separately so they never collide with real ones.
 final tokenStorageProvider = Provider<TokenStorage>(

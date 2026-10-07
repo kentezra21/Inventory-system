@@ -117,7 +117,8 @@ func (h *Handler) issue(w http.ResponseWriter, r *http.Request, u User) error {
 }
 
 // EnsureOwner creates the first owner account when the users table is empty.
-func EnsureOwner(ctx context.Context, store *Store, email, password string) error {
+// The owner is called name, or "Owner" when it's empty.
+func EnsureOwner(ctx context.Context, store *Store, email, password, name string) error {
 	n, err := store.CountUsers(ctx)
 	if err != nil || n > 0 {
 		return err
@@ -126,7 +127,10 @@ func EnsureOwner(ctx context.Context, store *Store, email, password string) erro
 		slog.Warn("no users exist; set SEED_OWNER_EMAIL and SEED_OWNER_PASSWORD to create the first owner")
 		return nil
 	}
-	if _, err := store.CreateUser(ctx, email, "Owner", password, RoleOwner); err != nil {
+	if name = strings.TrimSpace(name); name == "" {
+		name = "Owner"
+	}
+	if _, err := store.CreateUser(ctx, email, name, password, RoleOwner); err != nil {
 		return err
 	}
 	slog.Info("created initial owner account", "email", email)

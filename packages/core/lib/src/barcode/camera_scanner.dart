@@ -14,6 +14,13 @@ bool get cameraScanSupported =>
 
 /// Opens a full-screen camera scanner and returns the first barcode read,
 /// or null if the user closes it.
+/// Scans a QR code and returns its text as is (for example the shop
+/// server's address shown on its PC).
+Future<String?> scanQrWithCamera(BuildContext context, {String title = 'Scan the code'}) =>
+    Navigator.of(context).push<String>(
+      MaterialPageRoute(builder: (_) => CameraScannerPage(raw: true, title: title)),
+    );
+
 Future<String?> scanWithCamera(BuildContext context) {
   return Navigator.of(context).push<String>(
     MaterialPageRoute(fullscreenDialog: true, builder: (_) => const CameraScannerPage()),
@@ -21,7 +28,11 @@ Future<String?> scanWithCamera(BuildContext context) {
 }
 
 class CameraScannerPage extends StatefulWidget {
-  const CameraScannerPage({super.key});
+  const CameraScannerPage({super.key, this.raw = false, this.title = 'Scan barcode'});
+
+  /// Return any code as read (QR codes) instead of product barcodes only.
+  final bool raw;
+  final String title;
 
   @override
   State<CameraScannerPage> createState() => _CameraScannerPageState();
@@ -40,7 +51,8 @@ class _CameraScannerPageState extends State<CameraScannerPage> {
   void _onDetect(BarcodeCapture capture) {
     if (_done) return;
     for (final barcode in capture.barcodes) {
-      final code = normalizeBarcode(barcode.rawValue ?? '');
+      final raw = barcode.rawValue ?? '';
+      final code = widget.raw ? (raw.trim().isEmpty ? null : raw.trim()) : normalizeBarcode(raw);
       if (code != null) {
         _done = true;
         Navigator.of(context).pop(code);
@@ -53,7 +65,7 @@ class _CameraScannerPageState extends State<CameraScannerPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Scan barcode'),
+        title: Text(widget.title),
         actions: [
           IconButton(
             tooltip: 'Torch',
