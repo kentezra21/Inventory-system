@@ -15,6 +15,10 @@ abstract final class Feature {
   static const productInsights = 'product_insights';
   static const expiryTracking = 'expiry_tracking';
   static const receiptArchive = 'receipt_archive';
+  static const creditSales = 'credit_sales';
+  static const companyInfo = 'company_info';
+  static const periodReports = 'period_reports';
+  static const staffHours = 'staff_hours';
 }
 
 enum Billing {

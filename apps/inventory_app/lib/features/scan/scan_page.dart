@@ -76,7 +76,9 @@ class _ScanPageState extends ConsumerState<ScanPage> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final canCreate = ref.watch(authControllerProvider).value?.user.role.canManageCatalog ?? false;
+    final user = ref.watch(authControllerProvider).value?.user;
+    final canCreate = user?.role.canManageCatalog ?? false;
+    final employee = user?.isEmployee ?? false;
     final wide = MediaQuery.sizeOf(context).width >= 900;
     final gutter = wide ? 32.0 : 16.0;
     final previous = _recent.where((r) => r != _result).toList();
@@ -108,7 +110,8 @@ class _ScanPageState extends ConsumerState<ScanPage> {
                 _Found(:final product, :final barcode) => _FoundCard(
                   product: product,
                   barcode: barcode,
-                  canManage: canCreate,
+                  canEnterStock: user?.canEnterStock ?? false,
+                  employee: employee,
                   onChanged: () => _lookup(barcode),
                 ),
                 _Unknown(:final barcode) => _Panel(
@@ -125,7 +128,12 @@ class _ScanPageState extends ConsumerState<ScanPage> {
                         children: [
                           Text('New barcode', style: theme.textTheme.titleMedium),
                           const SizedBox(height: 2),
-                          Text('$barcode isn’t in your catalog yet.', style: theme.textTheme.bodyMedium),
+                          Text(
+                            canCreate
+                                ? '$barcode isn’t in your catalog yet.'
+                                : '$barcode isn’t in the catalog yet. Ask a manager to add it.',
+                            style: theme.textTheme.bodyMedium,
+                          ),
                         ],
                       ),
                       if (canCreate)
@@ -266,11 +274,20 @@ class _Panel extends StatelessWidget {
 }
 
 class _FoundCard extends StatelessWidget {
-  const _FoundCard({required this.product, required this.barcode, required this.canManage, required this.onChanged});
+  const _FoundCard({
+    required this.product,
+    required this.barcode,
+    required this.canEnterStock,
+    required this.employee,
+    required this.onChanged,
+  });
 
   final Product product;
   final String barcode;
-  final bool canManage;
+  final bool canEnterStock;
+
+  /// Employees see the price and stock, not costs, and can't open products.
+  final bool employee;
 
   /// Called after stock was updated, to show the new quantity.
   final VoidCallback onChanged;
@@ -318,9 +335,11 @@ class _FoundCard extends StatelessWidget {
               runSpacing: 16,
               children: [
                 fact('Price', formatCents(product.priceCents)),
-                fact('Cost', formatCents(product.costCents)),
-                fact('Margin', percent(marginOf(product))),
-                fact('Tax', taxLabel(product.taxRateBp)),
+                if (!employee) ...[
+                  fact('Cost', formatCents(product.costCents)),
+                  fact('Margin', percent(marginOf(product))),
+                  fact('Tax', taxLabel(product.taxRateBp)),
+                ],
                 if (product.trackStock) fact('On hand', formatQty(product.stockQty)),
               ],
             ),
@@ -340,23 +359,24 @@ class _FoundCard extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 12),
-                if (product.trackStock && canManage) ...[
+                if (product.trackStock && canEnterStock) ...[
                   OutlinedButton(
                     onPressed: () => showStockDialog(
                       context,
                       productId: product.id,
                       productName: product.name,
                       onHand: product.stockQty,
-                      initial: StockAction.remove,
+                      initial: employee ? StockAction.count : StockAction.remove,
                     ).then((changed) => changed ? onChanged() : null),
-                    child: const Text('Update stock'),
+                    child: Text(employee ? 'Count stock' : 'Update stock'),
                   ),
                   const SizedBox(width: 8),
                 ],
-                OutlinedButton(
-                  onPressed: () => context.push('/products/${product.id}'),
-                  child: const Text('Open product'),
-                ),
+                if (!employee)
+                  OutlinedButton(
+                    onPressed: () => context.push('/products/${product.id}'),
+                    child: const Text('Open product'),
+                  ),
               ],
             ),
           ],

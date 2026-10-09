@@ -72,7 +72,9 @@ abstract final class AppTheme {
     // Merge in the type geometry so styles copied into component themes (like
     // the app bar title) keep their sizes; ThemeData only adds geometry later,
     // when the theme is localized.
-    final sized = Typography.material2021().englishLike.merge(base.textTheme).apply(bodyColor: text, displayColor: text);
+    final sized = Typography.material2021().englishLike
+        .merge(base.textTheme)
+        .apply(bodyColor: text, displayColor: text);
     final textTheme = sized.copyWith(
       headlineSmall: sized.headlineSmall?.copyWith(fontWeight: FontWeight.w600, letterSpacing: -0.4),
       titleLarge: sized.titleLarge?.copyWith(fontWeight: FontWeight.w600, letterSpacing: -0.2),

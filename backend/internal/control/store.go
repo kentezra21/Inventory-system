@@ -36,6 +36,7 @@ type Installation struct {
 	ID           uuid.UUID       `json:"id"`
 	Name         string          `json:"name"`
 	Contact      string          `json:"contact"`
+	Business     *BusinessRef    `json:"business"` // the owner's other shops share it
 	Status       Status          `json:"status"`
 	StatusSince  time.Time       `json:"status_since"`
 	FirstSeenAt  *time.Time      `json:"first_seen_at"`
@@ -161,8 +162,10 @@ const selectInstallation = `
 	       i.plan, i.features, i.max_devices, to_char(i.paid_until, 'YYYY-MM-DD'), i.grace_days, i.suspended,
 	       i.billing_note, i.devices_in_use, i.shop_billing,
 	       i.activated_at, i.activated_from, i.clone_suspected_at,
-	       c.hint, c.created_at, c.expires_at, c.used_at
+	       c.hint, c.created_at, c.expires_at, c.used_at,
+	       b.id, b.name
 	FROM installations i
+	LEFT JOIN businesses b ON b.id = i.business_id
 	LEFT JOIN LATERAL (SELECT hint, created_at, expires_at, used_at FROM signup_codes
 	                   WHERE installation_id = i.id ORDER BY created_at DESC LIMIT 1) c ON true
 	LEFT JOIN incidents o ON o.installation_id = i.id AND o.ended_at IS NULL`
@@ -182,15 +185,21 @@ func (s *Store) scanInstallation(row pgx.Row, now time.Time) (Installation, erro
 	var openStart *time.Time
 	var codeHint *string
 	var codeCreated, codeExpires, codeUsed *time.Time
+	var businessID *uuid.UUID
+	var businessName *string
 	err := row.Scan(&i.ID, &i.Name, &i.Contact, &i.Status, &i.StatusSince, &i.FirstSeenAt, &i.LastSeenAt, &i.Version,
 		&i.StartedAt, &i.DBOK, &i.DBLatencyMS, &usage, &i.CreatedAt, &i.Uptime24h, &i.Uptime30d, &i.Errors24h,
 		&openID, &openReason, &openStart,
 		&sub.Plan, &overrides, &sub.MaxDevices, &sub.PaidUntil, &sub.GraceDays, &sub.Suspended, &sub.Note,
 		&i.DevicesInUse, &i.ShopBilling,
 		&i.ActivatedAt, &i.ActivatedFrom, &i.CloneSuspectedAt,
-		&codeHint, &codeCreated, &codeExpires, &codeUsed)
+		&codeHint, &codeCreated, &codeExpires, &codeUsed,
+		&businessID, &businessName)
 	if err != nil {
 		return i, err
+	}
+	if businessID != nil {
+		i.Business = &BusinessRef{ID: *businessID, Name: *businessName}
 	}
 	if codeHint != nil {
 		i.SignupCode = &SignupCode{Hint: *codeHint, CreatedAt: *codeCreated, ExpiresAt: *codeExpires, UsedAt: codeUsed}

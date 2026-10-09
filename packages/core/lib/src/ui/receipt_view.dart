@@ -152,7 +152,22 @@ String _methodLabel(PaymentMethod m) => switch (m) {
   PaymentMethod.card => 'Card',
   PaymentMethod.mobile => 'Mobile money',
   PaymentMethod.other => 'Other',
+  PaymentMethod.credit => 'On credit',
 };
+
+/// Unpaid / Partly paid / Paid, for a sale made on credit.
+class PaymentStatusPill extends StatelessWidget {
+  const PaymentStatusPill(this.status, {super.key});
+
+  final PaymentStatus status;
+
+  @override
+  Widget build(BuildContext context) => switch (status) {
+    PaymentStatus.unpaid => const StatusPill('Unpaid', tone: PillTone.danger),
+    PaymentStatus.partial => const StatusPill('Partly paid', tone: PillTone.warning),
+    PaymentStatus.paid => const StatusPill('Paid', tone: PillTone.success),
+  };
+}
 
 String formatTime(DateTime d) {
   final l = d.toLocal();
@@ -295,7 +310,9 @@ class ReceiptView extends StatelessWidget {
             if (sale.isPending)
               const StatusPill('Saved on till', tone: PillTone.warning)
             else if (sale.needsReview)
-              const StatusPill('Check stock', tone: PillTone.warning),
+              const StatusPill('Check stock', tone: PillTone.warning)
+            else if (sale.onCredit)
+              PaymentStatusPill(sale.paymentStatus),
           ],
         ),
         if (sale.isPending)
@@ -355,6 +372,20 @@ class ReceiptView extends StatelessWidget {
             formatCents(p.amountCents),
             style: muted,
           ),
+        if (sale.onCredit) ...[
+          for (final c in sale.creditPayments)
+            row(
+              'Paid ${formatDate(c.createdAt)} · ${_methodLabel(c.method)}'
+              '${c.receivedBy.isEmpty ? '' : ' · ${c.receivedBy}'}',
+              formatCents(c.amountCents),
+              style: muted,
+            ),
+          row(
+            sale.balanceCents > 0 ? 'Balance due' : 'Paid in full',
+            formatCents(sale.balanceCents),
+            style: theme.textTheme.titleSmall?.copyWith(color: sale.balanceCents > 0 ? scheme.error : null),
+          ),
+        ],
         if (low.isNotEmpty) ...[
           const SizedBox(height: 16),
           Container(

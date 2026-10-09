@@ -13,13 +13,16 @@ import (
 )
 
 type User struct {
-	ID           uuid.UUID `json:"id"`
-	Email        string    `json:"email"`
-	Name         string    `json:"name"`
-	Role         Role      `json:"role"`
-	Active       bool      `json:"active"`
-	CreatedAt    time.Time `json:"created_at"`
-	PasswordHash string    `json:"-"`
+	ID     uuid.UUID `json:"id"`
+	Email  string    `json:"email"`
+	Name   string    `json:"name"`
+	Role   Role      `json:"role"`
+	Active bool      `json:"active"`
+	// InventoryAccess lets an employee (cashier) use the Inventory app for
+	// stock taking. Managers and up always have it.
+	InventoryAccess bool      `json:"inventory_access"`
+	CreatedAt       time.Time `json:"created_at"`
+	PasswordHash    string    `json:"-"`
 }
 
 var ErrNotFound = errors.New("not found")
@@ -30,11 +33,11 @@ type Store struct {
 
 func NewStore(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
 
-const userColumns = `id, email, name, role, active, created_at, password_hash`
+const userColumns = `id, email, name, role, active, inventory_access, created_at, password_hash`
 
 func scanUser(row pgx.Row) (User, error) {
 	var u User
-	err := row.Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.Active, &u.CreatedAt, &u.PasswordHash)
+	err := row.Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.Active, &u.InventoryAccess, &u.CreatedAt, &u.PasswordHash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return u, ErrNotFound
 	}

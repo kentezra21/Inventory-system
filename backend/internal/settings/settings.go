@@ -19,11 +19,14 @@ import (
 	"github.com/kentezra21/inventory-system/backend/internal/httpx"
 )
 
-// Receipt is the shop's receipt header and footer.
+// Receipt is the company information printed at the top of every receipt,
+// and the receipt's footer.
 type Receipt struct {
-	ShopName string `json:"shop_name"`
+	ShopName string `json:"shop_name"` // the company's name
 	Address  string `json:"address"`
 	Phone    string `json:"phone"`
+	Email    string `json:"email"`
+	Website  string `json:"website"`
 	TaxPIN   string `json:"tax_pin"`
 	Footer   string `json:"footer"`
 }
@@ -41,6 +44,8 @@ func (r *Receipt) Validate() error {
 		{"shop_name", &r.ShopName, 60, false},
 		{"address", &r.Address, 200, true},
 		{"phone", &r.Phone, 40, false},
+		{"email", &r.Email, 80, false},
+		{"website", &r.Website, 80, false},
 		{"tax_pin", &r.TaxPIN, 20, false},
 		{"footer", &r.Footer, 300, true},
 	}

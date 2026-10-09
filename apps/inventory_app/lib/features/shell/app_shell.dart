@@ -5,8 +5,10 @@ import 'package:go_router/go_router.dart';
 
 import '../../ui/format.dart';
 import '../alerts/stock_alerts.dart';
+import '../employee/employee_gate.dart';
 import '../settings/connect_phone_page.dart';
 import '../settings/receipt_settings_page.dart';
+import '../staff/staff_page.dart';
 
 class _Dest {
   const _Dest(this.path, this.label, this.icon, this.selectedIcon, {this.badge = 0});
@@ -32,62 +34,87 @@ class AppShell extends ConsumerWidget {
     final user = ref.watch(authControllerProvider).value?.user;
     final managed = user?.role.canViewDashboard ?? false;
     final lowStock = managed ? ref.watch(stockAlertsProvider).length : 0;
+    // Employees only scan and count stock (see EmployeeGate).
+    final employee = user?.isEmployee ?? false;
     final dests = [
       if (user?.role.canViewDashboard ?? false)
         const _Dest('/dashboard', 'Dashboard', Icons.space_dashboard_outlined, Icons.space_dashboard),
       if (user?.role.canViewDashboard ?? false)
         const _Dest('/insights', 'Insights', Icons.insights_outlined, Icons.insights),
-      const _Dest('/products', 'Products', Icons.inventory_2_outlined, Icons.inventory_2),
+      if (!employee) const _Dest('/products', 'Products', Icons.inventory_2_outlined, Icons.inventory_2),
       _Dest('/stock', 'Stock', Icons.warehouse_outlined, Icons.warehouse, badge: lowStock),
       const _Dest('/scan', 'Scan', Icons.qr_code_scanner_outlined, Icons.qr_code_scanner),
     ];
     final index = dests.indexWhere((d) => location.startsWith(d.path)).clamp(0, dests.length - 1);
     void go(int i) => context.go(dests[i].path);
     void logout() => ref.read(authControllerProvider.notifier).logout();
+    Widget gated(Widget shell) => employee ? EmployeeGate(user: user!, child: shell) : shell;
 
     if (MediaQuery.sizeOf(context).width >= 900) {
-      return StockAlertListener(
-        child: Scaffold(
-          body: Row(
-            children: [
-              _Sidebar(dests: dests, index: index, onSelect: go, user: user, onLogout: logout),
-              Expanded(child: child),
-            ],
+      return gated(
+        StockAlertListener(
+          child: Scaffold(
+            body: Row(
+              children: [
+                _Sidebar(
+                  dests: dests,
+                  index: index,
+                  onSelect: go,
+                  user: user,
+                  onLogout: logout,
+                  onShopSwitched: () => context.go('/'),
+                ),
+                Expanded(child: child),
+              ],
+            ),
           ),
         ),
       );
     }
-    return StockAlertListener(
-      child: Scaffold(
-        appBar: AppBar(
-          titleSpacing: 16,
-          title: const Row(children: [AppLogo(size: 28), SizedBox(width: 10), Text('NK Flow')]),
-          actions: [
-            if (user != null) _UserMenu(user: user, onLogout: logout),
-            const SizedBox(width: 8),
-          ],
-          bottom: const PreferredSize(preferredSize: Size.fromHeight(1), child: Divider()),
-        ),
-        body: child,
-        bottomNavigationBar: DecoratedBox(
-          decoration: BoxDecoration(
-            border: Border(top: BorderSide(color: Theme.of(context).dividerTheme.color!)),
-          ),
-          child: NavigationBar(
-            selectedIndex: index,
-            onDestinationSelected: go,
-            destinations: [
-              for (final d in dests)
-                NavigationDestination(
-                  icon: Badge(isLabelVisible: d.badge > 0, label: Text('${d.badge}'), child: Icon(d.icon)),
-                  selectedIcon: Badge(
-                    isLabelVisible: d.badge > 0,
-                    label: Text('${d.badge}'),
-                    child: Icon(d.selectedIcon),
-                  ),
-                  label: d.label,
-                ),
+    return gated(
+      StockAlertListener(
+        child: Scaffold(
+          appBar: AppBar(
+            titleSpacing: 16,
+            title: Row(
+              children: [
+                const AppLogo(size: 28),
+                const SizedBox(width: 10),
+                // An owner with several shops switches between them here.
+                if (ServerAddress.changeable)
+                  Flexible(child: ShopSwitcher(onSwitched: () => context.go('/')))
+                else
+                  const Text('NK Flow'),
+              ],
+            ),
+            actions: [
+              const ClockButton(compact: true),
+              if (user != null) _UserMenu(user: user, onLogout: logout),
+              const SizedBox(width: 8),
             ],
+            bottom: const PreferredSize(preferredSize: Size.fromHeight(1), child: Divider()),
+          ),
+          body: child,
+          bottomNavigationBar: DecoratedBox(
+            decoration: BoxDecoration(
+              border: Border(top: BorderSide(color: Theme.of(context).dividerTheme.color!)),
+            ),
+            child: NavigationBar(
+              selectedIndex: index,
+              onDestinationSelected: go,
+              destinations: [
+                for (final d in dests)
+                  NavigationDestination(
+                    icon: Badge(isLabelVisible: d.badge > 0, label: Text('${d.badge}'), child: Icon(d.icon)),
+                    selectedIcon: Badge(
+                      isLabelVisible: d.badge > 0,
+                      label: Text('${d.badge}'),
+                      child: Icon(d.selectedIcon),
+                    ),
+                    label: d.label,
+                  ),
+              ],
+            ),
           ),
         ),
       ),
@@ -102,6 +129,7 @@ class _Sidebar extends StatelessWidget {
     required this.onSelect,
     required this.user,
     required this.onLogout,
+    required this.onShopSwitched,
   });
 
   final List<_Dest> dests;
@@ -109,6 +137,7 @@ class _Sidebar extends StatelessWidget {
   final ValueChanged<int> onSelect;
   final User? user;
   final VoidCallback onLogout;
+  final VoidCallback onShopSwitched;
 
   @override
   Widget build(BuildContext context) {
@@ -127,7 +156,7 @@ class _Sidebar extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(4, 4, 4, 24),
+                padding: EdgeInsets.fromLTRB(4, 4, 4, ServerAddress.changeable ? 12 : 24),
                 child: Row(
                   children: [
                     const AppLogo(size: 32),
@@ -136,9 +165,19 @@ class _Sidebar extends StatelessWidget {
                   ],
                 ),
               ),
+              if (ServerAddress.changeable)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 16),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: ShopSwitcher(onSwitched: onShopSwitched),
+                  ),
+                ),
               const Padding(padding: EdgeInsets.fromLTRB(10, 0, 0, 8), child: SectionLabel('Menu')),
               for (final (i, d) in dests.indexed) _NavItem(dest: d, selected: i == index, onTap: () => onSelect(i)),
               const Spacer(),
+              // Pro: worker hours.
+              const Padding(padding: EdgeInsets.only(bottom: 12), child: ClockButton()),
               if (user != null) _UserCard(user: user!, onLogout: onLogout),
             ],
           ),
@@ -220,12 +259,22 @@ class _Avatar extends StatelessWidget {
 /// Manager settings, from the account menu (phones) or the sidebar (PC).
 List<PopupMenuEntry<void>> _settingsItems(BuildContext context) => [
   PopupMenuItem(
+    onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const StaffPage())),
+    child: const Row(children: [Icon(Icons.group_outlined, size: 18), SizedBox(width: 12), Text('Staff')]),
+  ),
+  PopupMenuItem(
     onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const ScanningDevicesPage())),
     child: const Row(children: [Icon(Icons.qr_code_scanner, size: 18), SizedBox(width: 12), Text('Scanning devices')]),
   ),
   PopupMenuItem(
     onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const ReceiptSettingsPage())),
-    child: const Row(children: [Icon(Icons.receipt_outlined, size: 18), SizedBox(width: 12), Text('Receipt details')]),
+    child: const Row(
+      children: [
+        Icon(Icons.business_outlined, size: 18),
+        SizedBox(width: 12),
+        Flexible(child: Text('Company information')),
+      ],
+    ),
   ),
   PopupMenuItem(
     onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const ConnectPhonePage())),

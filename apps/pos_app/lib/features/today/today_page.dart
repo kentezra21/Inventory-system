@@ -211,6 +211,7 @@ class _Summary extends StatelessWidget {
       PaymentMethod.card => 'Card',
       PaymentMethod.mobile => 'Mobile money',
       PaymentMethod.other => 'Other',
+      PaymentMethod.credit => 'On credit',
     };
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

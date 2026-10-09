@@ -3,17 +3,19 @@
 Every till can print receipts on a thermal receipt printer, and anyone can print a receipt through the normal print
 dialog. Printing works on every plan.
 
-## Receipt details (once per shop)
+## Company information (once per shop, Pro)
 
 A manager sets what every receipt shows at the top and bottom: **Inventory app → account menu (phone) or the settings
-icon in the sidebar (PC) → Receipt details**.
+icon in the sidebar (PC) → Company information**. Editing it is part of NK Flow Pro (see
+[credit-reports-hours.md](credit-reports-hours.md)).
 
 | Field | Printed as |
 |---|---|
-| Shop name | large, at the top |
+| Company name | large, at the top |
 | Address | under the name; may be two lines |
 | Phone | "Tel: 0712 345 678" |
-| KRA PIN | "PIN: P051234567X" |
+| Email, website | one line each |
+| Tax / VAT number | "Tax no: P051234567X" (in Kenya, the KRA PIN) |
 | Message at the bottom | e.g. "Goods once sold are not returnable"; empty prints "Thank you for shopping with us" |
 
 The page shows a live preview on 58 mm and 80 mm paper. Tills pick up changes within about 10 minutes, and keep the

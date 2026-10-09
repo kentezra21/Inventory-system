@@ -30,6 +30,8 @@ type Handler struct {
 	limiter  *loginLimiter
 	lic      LicenseConfig
 	now      func() time.Time
+	// downloads is the folder the Get NK Flow page offers files from.
+	downloads string
 }
 
 // LicenseConfig is how the control plane signs entitlements.
@@ -44,11 +46,14 @@ type LicenseConfig struct {
 type h = httpx.HandlerFunc
 
 // NewServer builds the control plane's HTTP API.
-func NewServer(pool *pgxpool.Pool, store *Store, tokens *Tokens, notifier Notifier, lic LicenseConfig, corsOrigins []string) http.Handler {
+func NewServer(pool *pgxpool.Pool, store *Store, tokens *Tokens, notifier Notifier, lic LicenseConfig, corsOrigins []string, opts ...Option) http.Handler {
 	if lic.Location == nil {
 		lic.Location = time.UTC
 	}
 	hd := &Handler{store: store, tokens: tokens, notifier: notifier, limiter: newLoginLimiter(), lic: lic, now: time.Now}
+	for _, o := range opts {
+		o(hd)
+	}
 
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID, middleware.RealIP, middleware.Recoverer)
@@ -68,8 +73,13 @@ func NewServer(pool *pgxpool.Pool, store *Store, tokens *Tokens, notifier Notifi
 		_ = httpx.JSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
 
+	// The link sent to new shops: their name, the downloads and the steps.
+	r.Get("/get", hd.Portal)
+	r.Get("/downloads/{name}", hd.Download)
+
 	r.Route("/control/v1", func(r chi.Router) {
 		r.Method(http.MethodPost, "/auth/login", h(hd.Login))
+		r.Method(http.MethodPost, "/signup/lookup", h(hd.LookupCode))
 		// Shops' servers authenticate with their installation token.
 		r.Method(http.MethodPost, "/ingest/heartbeat", h(hd.Heartbeat))
 		// A new shop's server trades its sign-up code for a token.
@@ -89,6 +99,7 @@ func NewServer(pool *pgxpool.Pool, store *Store, tokens *Tokens, notifier Notifi
 			r.Method(http.MethodPost, "/installations/{id}/dismiss-copy-warning", h(hd.DismissClone))
 			r.Method(http.MethodPut, "/installations/{id}/subscription", h(hd.SetSubscription))
 			r.Method(http.MethodPost, "/installations/{id}/payments", h(hd.RecordPayment))
+			r.Method(http.MethodPatch, "/businesses/{id}", h(hd.RenameBusiness))
 			r.Method(http.MethodGet, "/plans", h(hd.Plans))
 			r.Method(http.MethodGet, "/incidents", h(hd.Incidents))
 			r.Method(http.MethodGet, "/errors", h(hd.Errors))
@@ -222,6 +233,9 @@ func (hd *Handler) List(w http.ResponseWriter, r *http.Request) error {
 type installationInput struct {
 	Name    string `json:"name"`
 	Contact string `json:"contact"`
+	// Business groups an owner's shops: an existing business's name puts the
+	// shop under it, a new name makes one, and empty means none.
+	Business string `json:"business"`
 }
 
 func (in *installationInput) normalize() error {
@@ -232,7 +246,9 @@ func (in *installationInput) normalize() error {
 	if len(in.Contact) > 200 {
 		return httpx.BadRequest("contact is too long")
 	}
-	return nil
+	var err error
+	in.Business, err = normalizeBusiness(in.Business)
+	return err
 }
 
 // Create registers a shop and returns its sign-up code, once. The shop's
@@ -253,6 +269,11 @@ func (hd *Handler) Create(w http.ResponseWriter, r *http.Request) error {
 	id, err := hd.store.CreateInstallation(r.Context(), in.Name, in.Contact, hash)
 	if err != nil {
 		return err
+	}
+	if in.Business != "" {
+		if err := hd.store.SetBusiness(r.Context(), id, in.Business); err != nil {
+			return err
+		}
 	}
 	code, codeHash, hint, err := NewSignupCode()
 	if err != nil {
@@ -330,6 +351,9 @@ func (hd *Handler) Update(w http.ResponseWriter, r *http.Request) error {
 	} else if err != nil {
 		return err
 	}
+	if err := hd.store.SetBusiness(r.Context(), id, in.Business); err != nil {
+		return err
+	}
 	inst, err := hd.store.Installation(r.Context(), id, hd.now())
 	if err != nil {
 		return err
@@ -345,6 +369,9 @@ func (hd *Handler) Delete(w http.ResponseWriter, r *http.Request) error {
 	if err := hd.store.DeleteInstallation(r.Context(), id); errors.Is(err, ErrNotFound) {
 		return httpx.NotFound("installation not found")
 	} else if err != nil {
+		return err
+	}
+	if err := hd.store.removeEmptyBusinesses(r.Context()); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)

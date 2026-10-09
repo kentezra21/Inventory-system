@@ -45,14 +45,18 @@ class _StockPageState extends ConsumerState<StockPage> {
 
   @override
   Widget build(BuildContext context) {
-    final canManage = ref.watch(authControllerProvider).value?.user.role.canManageCatalog ?? false;
+    final user = ref.watch(authControllerProvider).value?.user;
+    final canManage = user?.role.canManageCatalog ?? false;
+    // Employees count stock here; product details and history are for managers.
+    final employee = user?.isEmployee ?? false;
+    final canEnter = user?.canEnterStock ?? false;
     final levels = ref.watch(stockLevelsProvider((_query, _filter)));
     final summary = levels.value?.summary;
     final location = ref.watch(locationsProvider).value?.firstOrNull?.name;
 
     return PageBody(
       children: [
-        if (canManage) ...[
+        if (canEnter) ...[
           ClipRRect(borderRadius: BorderRadius.circular(10), child: const CaptureBanner()),
           const SizedBox(height: 16),
         ],
@@ -60,11 +64,12 @@ class _StockPageState extends ConsumerState<StockPage> {
           title: 'Stock',
           subtitle: location == null ? 'What’s on hand' : 'What’s on hand at $location',
           actions: [
-            OutlinedButton.icon(
-              onPressed: () => context.go('/stock/activity'),
-              icon: const Icon(Icons.history, size: 18),
-              label: const Text('Activity'),
-            ),
+            if (!employee)
+              OutlinedButton.icon(
+                onPressed: () => context.go('/stock/activity'),
+                icon: const Icon(Icons.history, size: 18),
+                label: const Text('Activity'),
+              ),
             if (canManage)
               FilledButton.icon(
                 onPressed: _receive,
@@ -143,7 +148,7 @@ class _StockPageState extends ConsumerState<StockPage> {
                   ? 'Turn on “Track stock” for a product to count it here.'
                   : null,
             ),
-            AsyncData(:final value) => _LevelsTable(levels: value.items, canManage: canManage),
+            AsyncData(:final value) => _LevelsTable(levels: value.items, canManage: canEnter, canOpen: !employee),
             AsyncError(:final error) => EmptyState(
               icon: Icons.cloud_off_outlined,
               title: 'Couldn’t load stock',
@@ -165,17 +170,21 @@ class _StockPageState extends ConsumerState<StockPage> {
 }
 
 class _LevelsTable extends StatelessWidget {
-  const _LevelsTable({required this.levels, required this.canManage});
+  const _LevelsTable({required this.levels, required this.canManage, required this.canOpen});
 
   final List<StockLevel> levels;
+
+  /// Whether stock can be updated from the list.
   final bool canManage;
+
+  /// Whether a row opens the product (managers); for employees it counts.
+  final bool canOpen;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final muted = theme.colorScheme.onSurfaceVariant;
     const tabular = [FontFeature.tabularFigures()];
-    void open(StockLevel l) => context.push('/products/${l.productId}');
     void adjust(StockLevel l) => showStockDialog(
       context,
       productId: l.productId,
@@ -183,6 +192,7 @@ class _LevelsTable extends StatelessWidget {
       onHand: l.qty,
       initial: StockAction.count,
     );
+    void open(StockLevel l) => canOpen ? context.push('/products/${l.productId}') : (canManage ? adjust(l) : null);
     Widget qtyText(StockLevel l, TextStyle? style) => Text(
       formatQty(l.qty),
       style: style?.copyWith(color: stockColor(context, l.status), fontFeatures: tabular),

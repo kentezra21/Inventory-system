@@ -2,8 +2,9 @@ import 'package:core/core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-/// What every till prints at the top and bottom of a receipt, with a live
-/// preview. Owners, admins and managers.
+/// Company information: what every till prints at the top of a receipt (and
+/// at the bottom), with a live preview. Owners, admins and managers; part of
+/// NK Flow Pro.
 class ReceiptSettingsPage extends ConsumerStatefulWidget {
   const ReceiptSettingsPage({super.key});
 
@@ -15,6 +16,8 @@ class _ReceiptSettingsPageState extends ConsumerState<ReceiptSettingsPage> {
   final _shop = TextEditingController();
   final _address = TextEditingController();
   final _phone = TextEditingController();
+  final _email = TextEditingController();
+  final _website = TextEditingController();
   final _pin = TextEditingController();
   final _footer = TextEditingController();
   final _sample = sampleReceiptSale();
@@ -31,7 +34,7 @@ class _ReceiptSettingsPageState extends ConsumerState<ReceiptSettingsPage> {
 
   @override
   void dispose() {
-    for (final c in [_shop, _address, _phone, _pin, _footer]) {
+    for (final c in [_shop, _address, _phone, _email, _website, _pin, _footer]) {
       c.dispose();
     }
     super.dispose();
@@ -45,6 +48,8 @@ class _ReceiptSettingsPageState extends ConsumerState<ReceiptSettingsPage> {
       _shop.text = h.shopName;
       _address.text = h.address;
       _phone.text = h.phone;
+      _email.text = h.email;
+      _website.text = h.website;
       _pin.text = h.taxPin;
       _footer.text = h.footer;
       setState(() => _loaded = true);
@@ -57,6 +62,8 @@ class _ReceiptSettingsPageState extends ConsumerState<ReceiptSettingsPage> {
     shopName: _shop.text,
     address: _address.text,
     phone: _phone.text,
+    email: _email.text,
+    website: _website.text,
     taxPin: _pin.text,
     footer: _footer.text,
   );
@@ -69,7 +76,9 @@ class _ReceiptSettingsPageState extends ConsumerState<ReceiptSettingsPage> {
       ref.invalidate(receiptHeaderProvider);
       messenger
         ..hideCurrentSnackBar()
-        ..showSnackBar(const SnackBar(content: Text('Receipt details saved. Tills print them within a few minutes.')));
+        ..showSnackBar(
+          const SnackBar(content: Text('Company information saved. Tills print it within a few minutes.')),
+        );
       if (mounted) Navigator.of(context).maybePop();
     } on ApiException catch (e) {
       messenger
@@ -108,10 +117,12 @@ class _ReceiptSettingsPageState extends ConsumerState<ReceiptSettingsPage> {
     final form = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        field(_shop, 'Shop name', hint: 'Mama Njeri Supermarket'),
+        field(_shop, 'Company name', hint: 'Mama Njeri Supermarket'),
         field(_address, 'Address', hint: 'Moi Avenue, Nairobi', maxLength: 200, lines: 2),
         field(_phone, 'Phone', hint: '0712 345 678', maxLength: 40, keyboard: TextInputType.phone),
-        field(_pin, 'KRA PIN', hint: 'P051234567X', maxLength: 20),
+        field(_email, 'Email', hint: 'hello@mamanjeri.co.ke', maxLength: 80, keyboard: TextInputType.emailAddress),
+        field(_website, 'Website', hint: 'mamanjeri.co.ke', maxLength: 80, keyboard: TextInputType.url),
+        field(_pin, 'Tax / VAT number', hint: 'e.g. 4012345678', maxLength: 20),
         field(_footer, 'Message at the bottom', hint: ReceiptHeader.defaultFooter, maxLength: 300, lines: 3),
         Text('Prices include VAT; every receipt shows the VAT inside the total.', style: muted),
         const SizedBox(height: 20),
@@ -142,13 +153,13 @@ class _ReceiptSettingsPageState extends ConsumerState<ReceiptSettingsPage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Receipt details'),
+        title: const Text('Company information'),
         bottom: const PreferredSize(preferredSize: Size.fromHeight(1), child: Divider()),
       ),
       body: switch ((_loaded, _loadError)) {
         (false, final Object error) => EmptyState(
           icon: Icons.cloud_off_outlined,
-          title: 'Couldn’t load the receipt details',
+          title: 'Couldn’t load the company information',
           message: error is ApiException ? error.message : '$error',
           action: OutlinedButton(onPressed: _load, child: const Text('Try again')),
         ),
@@ -157,9 +168,14 @@ class _ReceiptSettingsPageState extends ConsumerState<ReceiptSettingsPage> {
           builder: (context, c) => PageBody(
             maxWidth: 1000,
             children: [
-              Text('Printed at the top and bottom of every receipt, on every till.', style: muted),
+              Text('Printed at the top of every receipt, on every till, and on downloaded reports.', style: muted),
               const SizedBox(height: 20),
-              if (c.maxWidth >= 840)
+              if (!ref.watch(licenseInfoProvider).has(Feature.companyInfo))
+                ProLock(
+                  feature: Feature.companyInfo,
+                  child: IgnorePointer(child: form),
+                )
+              else if (c.maxWidth >= 840)
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [

@@ -12,6 +12,7 @@ Future<void> main() async {
   await container.read(deviceIdentityProvider).load();
   // Phones and PCs remember which shop server they were set up with.
   await container.read(serverAddressProvider.notifier).load();
+  await container.read(savedShopsProvider.notifier).load();
   container.read(telemetryProvider)
     ?..captureErrors()
     ..start();

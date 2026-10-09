@@ -8,13 +8,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../dashboard/analytics.dart' show chartColor, compactCents;
+import 'pro_ops_tabs.dart';
 
-/// Pro reports for managers: staff, customers, products, expiring stock and
-/// the receipt archive.
+/// Pro reports for managers: weekly and monthly reports, credit sales,
+/// worker hours, staff, customers, products, expiring stock and the receipt
+/// archive.
 class InsightsPage extends StatelessWidget {
   const InsightsPage({super.key});
 
   static const _tabs = [
+    (Icons.summarize_outlined, 'Reports'),
+    (Icons.account_balance_wallet_outlined, 'Credit'),
+    (Icons.timer_outlined, 'Hours'),
     (Icons.badge_outlined, 'Staff'),
     (Icons.people_outline, 'Customers'),
     (Icons.speed_outlined, 'Products'),
@@ -38,7 +43,18 @@ class InsightsPage extends StatelessWidget {
           ),
           const Divider(height: 1),
           const Expanded(
-            child: TabBarView(children: [_StaffTab(), _CustomersTab(), _ProductsTab(), _ExpiringTab(), _ReceiptsTab()]),
+            child: TabBarView(
+              children: [
+                ReportsTab(),
+                CreditTab(),
+                HoursTab(),
+                _StaffTab(),
+                _CustomersTab(),
+                _ProductsTab(),
+                _ExpiringTab(),
+                _ReceiptsTab(),
+              ],
+            ),
           ),
         ],
       ),
@@ -72,8 +88,8 @@ class _Periods extends StatelessWidget {
 
 /// The tab's body for plans without [feature]: a greyed sample with
 /// "Pay more to unlock".
-class _Locked extends StatelessWidget {
-  const _Locked({required this.feature, required this.title, required this.about});
+class LockedInsight extends StatelessWidget {
+  const LockedInsight({super.key, required this.feature, required this.title, required this.about});
 
   final String feature;
   final String title;
@@ -182,7 +198,7 @@ class _StaffTabState extends ConsumerState<_StaffTab> {
   @override
   Widget build(BuildContext context) {
     if (!ref.watch(licenseInfoProvider).has(Feature.staffPerformance)) {
-      return const _Locked(
+      return const LockedInsight(
         feature: Feature.staffPerformance,
         title: 'Staff performance',
         about: 'Each employee’s sales, average ticket and daily trend, with drill-down.',
@@ -513,7 +529,7 @@ class _CustomersTabState extends ConsumerState<_CustomersTab> {
   @override
   Widget build(BuildContext context) {
     if (!ref.watch(licenseInfoProvider).has(Feature.staffPerformance)) {
-      return const _Locked(
+      return const LockedInsight(
         feature: Feature.staffPerformance,
         title: 'Customer performance',
         about: 'Your best customers, how often they come back and what they spend.',
@@ -625,7 +641,7 @@ class _ProductsTabState extends ConsumerState<_ProductsTab> {
   @override
   Widget build(BuildContext context) {
     if (!ref.watch(licenseInfoProvider).has(Feature.productInsights)) {
-      return const _Locked(
+      return const LockedInsight(
         feature: Feature.productInsights,
         title: 'Product insights',
         about: 'Which products move fast, which are slow, and how long each delivery takes to sell.',
@@ -841,7 +857,7 @@ class _ExpiringTab extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     if (!ref.watch(licenseInfoProvider).has(Feature.expiryTracking)) {
-      return const _Locked(
+      return const LockedInsight(
         feature: Feature.expiryTracking,
         title: 'Expiring stock',
         about: 'Record expiry dates when you receive food, and see what to sell first or pull from the shelf.',

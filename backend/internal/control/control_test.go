@@ -258,6 +258,43 @@ func TestConsoleAPI(t *testing.T) {
 	instID := created["installation"].(map[string]any)["id"].(string)
 	t.Cleanup(func() { call("DELETE", "/control/v1/installations/"+instID, dev, nil) })
 
+	// One owner, two shops: the second joins the first's business by name.
+	biz := "Wanjiku Stores " + uuid.NewString()[:6]
+	if code, upd := call("PATCH", "/control/v1/installations/"+instID, dev,
+		map[string]string{"name": "Mama Mboga Shop", "contact": "Jane", "business": biz}); code != 200 || upd["business"] == nil {
+		t.Fatalf("put shop in a business: %d %v", code, upd)
+	}
+	code, second := call("POST", "/control/v1/installations", dev,
+		map[string]string{"name": "Mama Mboga Kilimani", "business": " " + strings.ToUpper(biz) + " "})
+	if code != 201 {
+		t.Fatalf("second shop: %d %v", code, second)
+	}
+	secondID := second["installation"].(map[string]any)["id"].(string)
+	t.Cleanup(func() { call("DELETE", "/control/v1/installations/"+secondID, dev, nil) })
+	b1 := second["installation"].(map[string]any)["business"].(map[string]any)
+	if b1["name"] != biz {
+		t.Fatalf("second shop's business: %v", b1)
+	}
+	if code, ren := call("PATCH", "/control/v1/businesses/"+b1["id"].(string), dev, map[string]string{"name": biz + " Ltd"}); code != 200 || ren["name"] != biz+" Ltd" {
+		t.Fatalf("rename business: %d %v", code, ren)
+	}
+	_, got := call("GET", "/control/v1/installations/"+instID, dev, nil)
+	if b := got["installation"].(map[string]any)["business"].(map[string]any); b["name"] != biz+" Ltd" || b["id"] != b1["id"] {
+		t.Fatalf("first shop after rename: %v", b)
+	}
+	// Leaving the business: the last shop out removes it.
+	for _, id := range []string{instID, secondID} {
+		name := map[string]string{instID: "Mama Mboga Shop", secondID: "Mama Mboga Kilimani"}[id]
+		if code, upd := call("PATCH", "/control/v1/installations/"+id, dev, map[string]string{"name": name, "contact": "Jane"}); code != 200 || upd["business"] != nil {
+			t.Fatalf("leave business: %d %v", code, upd)
+		}
+	}
+	var left int
+	_ = pool.QueryRow(ctx, `SELECT count(*) FROM businesses WHERE id = $1`, b1["id"]).Scan(&left)
+	if left != 0 {
+		t.Fatal("empty business was kept")
+	}
+
 	// The shop's server activates with the code, typed loosely; the code then
 	// stops working.
 	if code, bad := call("POST", "/control/v1/activate", "", map[string]string{"code": "AAAA-AAAA-AAAA"}); code != 400 || bad["error"].(map[string]any)["code"] != "invalid_code" {

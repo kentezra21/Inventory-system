@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Get NK Flow</title>
+<style>
+  :root {
+    --bg: #f6f7f7; --card: #ffffff; --line: #e2e6e6; --text: #182122; --muted: #5d6b6c;
+    --accent: #0f766e; --accent-ink: #ffffff; --soft: #e6f3f1; --bad: #b42318; --bad-soft: #fdecea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1415; --card: #171e1f; --line: #2a3435; --text: #e6eded; --muted: #9aaaab;
+      --accent: #2dd4bf; --accent-ink: #062a27; --soft: #12302d; --bad: #ff8a80; --bad-soft: #3a1714;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 32px 16px 64px; }
+  header { display: flex; align-items: center; gap: 12px; margin-bottom: 24px; }
+  .logo { width: 40px; height: 40px; border-radius: 11px; background: var(--accent); color: var(--accent-ink);
+    display: grid; place-items: center; font-weight: 800; }
+  h1 { font-size: 28px; margin: 0 0 4px; line-height: 1.2; }
+  h2 { font-size: 18px; margin: 0 0 12px; }
+  p { margin: 0 0 12px; }
+  .muted { color: var(--muted); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 20px; margin-bottom: 16px; }
+  form { display: flex; gap: 8px; flex-wrap: wrap; }
+  input { flex: 1 1 220px; font: inherit; font-size: 18px; letter-spacing: 2px; text-transform: uppercase;
+    padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--text); }
+  button, .btn { font: inherit; font-weight: 600; border: 0; border-radius: 10px; padding: 12px 18px; cursor: pointer;
+    background: var(--accent); color: var(--accent-ink); text-decoration: none; display: inline-flex; align-items: center; gap: 8px; }
+  .btn.secondary { background: var(--soft); color: var(--text); }
+  .welcome { background: var(--soft); border-color: transparent; }
+  .error { background: var(--bad-soft); color: var(--bad); border-color: transparent; }
+  .hidden { display: none; }
+  .dl { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
+    padding: 14px 0; border-top: 1px solid var(--line); }
+  .dl:first-of-type { border-top: 0; padding-top: 0; }
+  .dl b { display: block; }
+  ol { margin: 0; padding-left: 22px; }
+  ol li { margin-bottom: 10px; }
+  code { font-size: 15px; background: var(--soft); padding: 2px 6px; border-radius: 6px; letter-spacing: 1px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="logo" aria-hidden="true">NK</div>
+    <div>
+      <h1>Get NK Flow</h1>
+      <div class="muted">Point of sale and stock for your shop</div>
+    </div>
+  </header>
+
+  <section class="card">
+    <h2>Your sign-up code</h2>
+    <p class="muted">It came with this link, from NK Flow. It looks like K7QM-4XPT-9HDW.</p>
+    <form id="lookup">
+      <input id="code" name="code" autocomplete="off" spellcheck="false" placeholder="K7QM-4XPT-9HDW" aria-label="Sign-up code">
+      <button type="submit">Continue</button>
+    </form>
+  </section>
+
+  <section id="welcome" class="card welcome hidden" aria-live="polite"></section>
+  <section id="problem" class="card error hidden" aria-live="polite"></section>
+
+  <section class="card">
+    <h2>Downloads</h2>
+    {{if .Downloads}}
+      {{range .Downloads}}
+      <div class="dl">
+        <div>
+          {{if eq .Kind "windows"}}<b>NK Flow for Windows</b>
+            <span class="muted">For the shop's main computer. Runs the shop's own server, so the till keeps working without internet. {{.Size}}, version {{.Version}}.</span>
+          {{else if eq .Kind "pos"}}<b>NK Flow POS for Android</b>
+            <span class="muted">The till on a phone or tablet. {{.Size}}, version {{.Version}}.</span>
+          {{else}}<b>NK Flow Inventory for Android</b>
+            <span class="muted">Stock, scanning and reports on a phone. {{.Size}}, version {{.Version}}.</span>
+          {{end}}
+        </div>
+        <a class="btn{{if ne .Kind "windows"}} secondary{{end}}" href="downloads/{{.Name}}" download>Download</a>
+      </div>
+      {{end}}
+    {{else}}
+      <p class="muted">The downloads aren't ready yet. {{.Support}}.</p>
+    {{end}}
+  </section>
+
+  <section class="card">
+    <h2>Setting up</h2>
+    <ol>
+      <li><b>On the shop's main computer</b> (Windows 10 or 11), download <b>NK Flow for Windows</b> and run it. Accept the Windows prompt.</li>
+      <li>Enter the <b>owner's</b> name, email and a password. Setup takes about a minute and adds <b>NK Flow POS</b> and <b>NK Flow Inventory</b> to the desktop.</li>
+      <li>Open <b>NK Flow Inventory</b>, sign in as the owner, and enter your sign-up code<span class="code-again"></span>. Your shop is now connected.</li>
+      <li><b>Phones and tablets</b> on the shop's Wi-Fi: install the Android apps above, then on the sign-in screen tap <b>Change</b> and scan the code shown in Inventory under <b>Connect a phone</b>. Or open that address in the phone's browser.</li>
+      <li><b>Add your team</b> in Inventory under <b>Settings → Staff</b>: managers and employees each get a join code, and choose <b>New staff? Join with a code</b> on the sign-in screen.</li>
+    </ol>
+    <p class="muted" style="margin-top:12px">On Android, allow installing apps from your browser or WhatsApp when asked. Need help? {{.Support}}.</p>
+  </section>
+</main>
+<script>
+(function () {
+  var input = document.getElementById('code');
+  var welcome = document.getElementById('welcome');
+  var problem = document.getElementById('problem');
+  function show(el, html) { el.innerHTML = html; el.classList.remove('hidden'); }
+  function hide(el) { el.classList.add('hidden'); }
+  function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); }
+  function day(iso) { return new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }); }
+  function format(v) {
+    var c = v.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
+    return c.replace(/(.{4})(?=.)/g, '$1-');
+  }
+  input.addEventListener('input', function () { input.value = format(input.value); });
+  function lookup(code) {
+    hide(welcome); hide(problem);
+    fetch('control/v1/signup/lookup', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: code })
+    }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+      .then(function (res) {
+        if (!res.ok) { show(problem, esc((res.j.error && res.j.error.message) || 'That code didn’t work.')); return; }
+        var j = res.j, note;
+        if (j.used_at) note = 'This code has been used: the shop is already set up. You can still download the apps for new computers and phones.';
+        else if (j.expired) note = 'This code expired on ' + day(j.expires_at) + '. Ask NK Flow for a new one; you can download the apps meanwhile.';
+        else note = 'Your code works until ' + day(j.expires_at) + '. Follow the steps below; you’ll enter it in step 3.';
+        show(welcome, '<h2>Welcome, ' + esc(j.shop_name) + '</h2><p>' + esc(note) + '</p>');
+        document.querySelectorAll('.code-again').forEach(function (e) { e.innerHTML = ' (<code>' + esc(format(code)) + '</code>)'; });
+      })
+      .catch(function () { show(problem, 'Couldn’t check the code. Check your internet and try again.'); });
+  }
+  document.getElementById('lookup').addEventListener('submit', function (e) {
+    e.preventDefault();
+    if (input.value.replace(/-/g, '').length === 12) lookup(input.value);
+    else show(problem, 'A sign-up code has 12 letters and numbers, like K7QM-4XPT-9HDW.');
+  });
+  var given = new URLSearchParams(location.search).get('code');
+  if (given) { input.value = format(given); lookup(given); }
+})();
+</script>
+</body>
+</html>

@@ -7,26 +7,33 @@ import '../api/api_client.dart';
 import '../api/auth_api.dart';
 import '../api/insights_api.dart';
 import '../api/inventory_api.dart';
+import '../api/pro_ops_api.dart';
 import '../api/products_api.dart';
 import '../api/sales_api.dart';
 import '../api/server_address.dart';
 import '../api/settings_api.dart';
+import '../api/staff_api.dart';
 import '../api/sync_api.dart';
 import '../config.dart';
 import '../demo/demo_backend.dart';
 import '../license/license.dart';
 import '../models/auth_session.dart';
+import '../models/user.dart';
 import '../printing/receipt_layout.dart';
 import '../telemetry/telemetry.dart';
+import 'saved_shops.dart';
 import 'session_store.dart';
 
 /// Backend origin, e.g. `http://localhost:8080`. Override in tests.
 final apiBaseUrlProvider = Provider<String>((ref) => ref.watch(serverAddressProvider));
 
 // Demo sessions are stored separately so they never collide with real ones.
-final tokenStorageProvider = Provider<TokenStorage>(
-  (ref) => SecureTokenStorage(key: ApiConfig.demoMode ? 'demo_auth_session' : 'auth_session'),
-);
+// Phones and PCs keep a session per shop, so an owner can switch shops.
+final tokenStorageProvider = Provider<TokenStorage>((ref) {
+  if (ApiConfig.demoMode) return SecureTokenStorage(key: 'demo_auth_session');
+  if (ServerAddress.changeable) return sessionStorageFor(ref.watch(serverAddressProvider));
+  return SecureTokenStorage();
+});
 
 final sessionStoreProvider = Provider<SessionStore>((ref) {
   final store = SessionStore(ref.watch(tokenStorageProvider));
@@ -73,12 +80,22 @@ final syncApiProvider = Provider<SyncApi>((ref) => SyncApi(ref.watch(apiClientPr
 
 final insightsApiProvider = Provider<InsightsApi>((ref) => InsightsApi(ref.watch(apiClientProvider).dio));
 
+final staffApiProvider = Provider<StaffApi>((ref) => StaffApi(ref.watch(apiClientProvider).dio));
+
 final settingsApiProvider = Provider<SettingsApi>((ref) => SettingsApi(ref.watch(apiClientProvider).dio));
 
 /// The shop's receipt header and footer, for printing.
 final receiptHeaderProvider = FutureProvider<ReceiptHeader>((ref) => ref.watch(settingsApiProvider).receipt());
 
 final reportsApiProvider = Provider<ReportsApi>((ref) => ReportsApi(ref.watch(apiClientProvider).dio));
+
+final creditApiProvider = Provider<CreditApi>((ref) => CreditApi(ref.watch(apiClientProvider).dio));
+
+final shiftsApiProvider = Provider<ShiftsApi>((ref) => ShiftsApi(ref.watch(apiClientProvider).dio));
+
+final periodReportsApiProvider = Provider<PeriodReportsApi>(
+  (ref) => PeriodReportsApi(ref.watch(apiClientProvider).dio),
+);
 
 /// The signed-in session, or null when logged out.
 final authControllerProvider = AsyncNotifierProvider<AuthController, AuthSession?>(AuthController.new);
@@ -92,12 +109,57 @@ class AuthController extends AsyncNotifier<AuthSession?> {
     // Follow token refreshes and forced logouts made by the API client.
     _sub = store.changes.listen((s) => state = AsyncData(s));
     ref.onDispose(() => _sub?.cancel());
-    return store.load();
+    final session = await store.load();
+    // Signed in before this device kept a list of shops: add this one.
+    if (session != null && ServerAddress.changeable && ref.read(currentShopProvider) == null) {
+      await _rememberShop(session.user.email);
+    }
+    return session;
   }
 
   Future<void> login(String email, String password) async {
     final session = await ref.read(authApiProvider).login(email, password);
+    // The shop is saved first: the POS opens its offline sales by shop.
+    await _rememberShop(session.user.email);
     await ref.read(sessionStoreProvider).save(session);
+  }
+
+  /// Creates an employee account with a manager's join code, and signs in.
+  Future<void> join({
+    required String code,
+    required String name,
+    required String email,
+    required String password,
+  }) async {
+    final session = await ref.read(authApiProvider).join(code: code, name: name, email: email, password: password);
+    await _rememberShop(session.user.email);
+    await ref.read(sessionStoreProvider).save(session);
+  }
+
+  /// Adds the shop just signed in to the device's list of shops.
+  Future<void> _rememberShop(String email) async {
+    if (!ServerAddress.changeable) return;
+    final url = ref.read(serverAddressProvider);
+    final shops = ref.read(savedShopsProvider.notifier);
+    // Its name is looked up by the shop switcher once signed in.
+    await shops.remember(url, email: email);
+  }
+
+  /// Re-reads the signed-in user, to pick up changes a manager made (such as
+  /// Inventory access). Returns the user, or null when signed out.
+  Future<User?> refreshUser() async {
+    final store = ref.read(sessionStoreProvider);
+    final session = store.current;
+    if (session == null) return null;
+    final user = await ref.read(authApiProvider).me();
+    final now = store.current;
+    if (now == null || now.user.id != user.id) return now?.user;
+    if (now.user.inventoryAccess != user.inventoryAccess || now.user.active != user.active) {
+      await store.save(
+        AuthSession(accessToken: now.accessToken, refreshToken: now.refreshToken, expiresAt: now.expiresAt, user: user),
+      );
+    }
+    return user;
   }
 
   Future<void> logout() => ref.read(sessionStoreProvider).clear();

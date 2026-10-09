@@ -104,6 +104,7 @@ class Installation {
     required this.statusSince,
     required this.createdAt,
     this.contact = '',
+    this.business,
     this.version = '',
     this.usage = const Usage(),
     this.firstSeenAt,
@@ -128,6 +129,7 @@ class Installation {
     id: j['id'] as String,
     name: j['name'] as String,
     contact: j['contact'] as String? ?? '',
+    business: j['business'] == null ? null : ShopBusiness.fromJson(_map(j['business'])),
     status: ShopStatus.parse(j['status']),
     statusSince: _time(j['status_since'])!,
     firstSeenAt: _time(j['first_seen_at']),
@@ -154,6 +156,9 @@ class Installation {
   final String id;
   final String name;
   final String contact;
+
+  /// The owner's business, shared by all their shops; null for a shop on its own.
+  final ShopBusiness? business;
   final ShopStatus status;
   final DateTime statusSince;
   final DateTime? firstSeenAt;
@@ -191,6 +196,18 @@ class Installation {
   final DateTime? cloneSuspectedAt;
 
   bool get activated => activatedAt != null;
+}
+
+/// An owner with several shops: the business their shops share. Each shop
+/// keeps its own server, plan and billing.
+class ShopBusiness {
+  const ShopBusiness({required this.id, required this.name});
+
+  factory ShopBusiness.fromJson(Map<String, dynamic> j) =>
+      ShopBusiness(id: j['id'] as String, name: j['name'] as String? ?? '');
+
+  final String id;
+  final String name;
 }
 
 /// What the console knows about a sign-up code after showing it once.

@@ -13,6 +13,7 @@ User _$UserFromJson(Map<String, dynamic> json) => User(
   role: $enumDecode(_$RoleEnumMap, json['role']),
   active: json['active'] as bool,
   createdAt: DateTime.parse(json['created_at'] as String),
+  inventoryAccess: json['inventory_access'] as bool? ?? false,
 );
 
 Map<String, dynamic> _$UserToJson(User instance) => <String, dynamic>{
@@ -22,6 +23,7 @@ Map<String, dynamic> _$UserToJson(User instance) => <String, dynamic>{
   'role': _$RoleEnumMap[instance.role]!,
   'active': instance.active,
   'created_at': instance.createdAt.toIso8601String(),
+  'inventory_access': instance.inventoryAccess,
 };
 
 const _$RoleEnumMap = {

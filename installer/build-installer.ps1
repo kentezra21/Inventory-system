@@ -71,7 +71,7 @@ foreach ($app in @(@{ Name = 'pos'; Dir = 'apps\pos_app' }, @{ Name = 'inventory
         Step "Building the $($app.Name) app"
         Push-Location (Join-Path $root $app.Dir)
         try {
-            Run 'flutter' @('build', 'web', '--release', '--base-href', "/$($app.Name)/",
+            Run 'flutter' @('build', 'web', '--release', '--no-web-resources-cdn', '--base-href', "/$($app.Name)/",
                 '--dart-define=SERVED_BY_SHOP=true', "--dart-define=APP_VERSION=$Version", '--output', 'build\web-shop')
         } finally { Pop-Location }
     }

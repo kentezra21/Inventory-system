@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import 'features/credit/credit_page.dart';
 import 'features/sale/sale_page.dart';
 import 'features/today/today_page.dart';
 import 'printing/printer_page.dart';
@@ -48,6 +49,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       // Printer setup works even while the subscription is locked.
       GoRoute(path: '/printer', builder: (_, _) => const PrinterPage()),
+      GoRoute(
+        path: '/credit',
+        builder: (_, _) => const SubscriptionGate(what: 'The till', child: CreditPage()),
+      ),
       GoRoute(
         path: '/today',
         builder: (_, _) => const SubscriptionGate(what: 'The till', child: TodayPage()),

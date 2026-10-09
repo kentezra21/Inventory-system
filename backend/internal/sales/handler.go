@@ -18,6 +18,8 @@ type Handler struct {
 	now   func() time.Time
 	// archive reports whether the plan keeps the receipt archive; nil allows it.
 	archive func() bool
+	// credit reports whether the plan allows selling on credit; nil allows it.
+	credit func() bool
 }
 
 func NewHandler(store *Store) *Handler { return &Handler{store: store, now: time.Now} }
@@ -26,6 +28,12 @@ func NewHandler(store *Store) *Handler { return &Handler{store: store, now: time
 // receipt archive.
 func (h *Handler) WithArchiveCheck(allowed func() bool) *Handler {
 	h.archive = allowed
+	return h
+}
+
+// WithCreditCheck limits selling on credit to plans that include it.
+func (h *Handler) WithCreditCheck(allowed func() bool) *Handler {
+	h.credit = allowed
 	return h
 }
 
@@ -64,6 +72,11 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) error {
 	}
 	if err := in.Normalize(h.now()); err != nil {
 		return err
+	}
+	if in.HasCredit() {
+		if err := h.creditAllowed(); err != nil {
+			return err
+		}
 	}
 	sale, err := h.store.Create(r.Context(), p.UserID, in)
 	if err != nil {

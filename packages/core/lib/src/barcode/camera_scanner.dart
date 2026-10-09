@@ -17,14 +17,12 @@ bool get cameraScanSupported =>
 /// Scans a QR code and returns its text as is (for example the shop
 /// server's address shown on its PC).
 Future<String?> scanQrWithCamera(BuildContext context, {String title = 'Scan the code'}) =>
-    Navigator.of(context).push<String>(
-      MaterialPageRoute(builder: (_) => CameraScannerPage(raw: true, title: title)),
-    );
+    Navigator.of(context).push<String>(MaterialPageRoute(builder: (_) => CameraScannerPage(raw: true, title: title)));
 
 Future<String?> scanWithCamera(BuildContext context) {
-  return Navigator.of(context).push<String>(
-    MaterialPageRoute(fullscreenDialog: true, builder: (_) => const CameraScannerPage()),
-  );
+  return Navigator.of(
+    context,
+  ).push<String>(MaterialPageRoute(fullscreenDialog: true, builder: (_) => const CameraScannerPage()));
 }
 
 class CameraScannerPage extends StatefulWidget {

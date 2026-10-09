@@ -271,14 +271,18 @@ const selectSale = `
 SELECT s.id, s.client_sale_id, s.receipt_no, s.location_id, s.cashier_id, u.name, s.subtotal_cents, s.tax_cents,
        s.discount_cents, s.total_cents, s.status::text, s.needs_review, s.created_at,
        COALESCE((SELECT sum(qty) FROM sale_items i WHERE i.sale_id = s.id), 0)::float8,
-       s.customer_name, s.customer_phone
+       s.customer_name, s.customer_phone,
+       COALESCE((SELECT sum(amount_cents) FROM payments p WHERE p.sale_id = s.id AND p.method = 'credit'), 0)::bigint,
+       COALESCE((SELECT sum(amount_cents) FROM credit_payments c WHERE c.sale_id = s.id), 0)::bigint
 FROM sales s JOIN users u ON u.id = s.cashier_id`
 
 func scanSale(row pgx.Row) (Sale, error) {
 	var x Sale
 	err := row.Scan(&x.ID, &x.ClientSaleID, &x.ReceiptNo, &x.LocationID, &x.CashierID, &x.CashierName,
 		&x.SubtotalCents, &x.TaxCents, &x.DiscountCents, &x.TotalCents, &x.Status, &x.NeedsReview, &x.CreatedAt,
-		&x.ItemCount, &x.CustomerName, &x.CustomerPhone)
+		&x.ItemCount, &x.CustomerName, &x.CustomerPhone, &x.CreditCents, &x.RepaidCents)
+	x.BalanceCents = max(0, x.CreditCents-x.RepaidCents)
+	x.PaymentStatus = paymentStatus(x.TotalCents, x.CreditCents, x.RepaidCents)
 	return x, err
 }
 
@@ -320,6 +324,10 @@ func (s *Store) Get(ctx context.Context, id uuid.UUID) (Sale, error) {
 		var p Payment
 		return p, r.Scan(&p.Method, &p.AmountCents, &p.Reference)
 	})
+	if err != nil || x.CreditCents == 0 {
+		return x, err
+	}
+	x.CreditPayments, err = s.creditPayments(ctx, id)
 	return x, err
 }
 

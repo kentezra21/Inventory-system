@@ -15,7 +15,7 @@ import '../ui/motion.dart';
 import 'overview_page.dart' show inventoryColour, posColour;
 import 'plan_card.dart';
 import 'shell.dart';
-import 'shops_page.dart' show TokenReveal;
+import 'shops_page.dart' show BusinessField, TokenReveal;
 import 'signup_card.dart';
 
 class ShopDetailPage extends ConsumerWidget {
@@ -153,6 +153,7 @@ class _Header extends ConsumerWidget {
   Future<void> _edit(BuildContext context, WidgetRef ref) async {
     final name = TextEditingController(text: d.shop.name);
     final contact = TextEditingController(text: d.shop.contact);
+    final business = TextEditingController(text: d.shop.business?.name ?? '');
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
@@ -169,6 +170,8 @@ class _Header extends ConsumerWidget {
               controller: contact,
               decoration: const InputDecoration(labelText: 'Contact'),
             ),
+            const SizedBox(height: 12),
+            BusinessField(controller: business),
           ],
         ),
         actions: [
@@ -180,7 +183,9 @@ class _Header extends ConsumerWidget {
     if (ok != true || !context.mounted) return;
     await _run(
       context,
-      () => ref.read(consoleApiProvider).updateShop(d.shop.id, name.text.trim(), contact.text.trim()),
+      () => ref
+          .read(consoleApiProvider)
+          .updateShop(d.shop.id, name.text.trim(), contact.text.trim(), business: business.text.trim()),
     );
     refreshAll(ref);
   }
@@ -241,6 +246,14 @@ class _Header extends ConsumerWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(s.name, style: theme.textTheme.headlineSmall),
+              if (s.business != null)
+                Row(
+                  children: [
+                    Icon(Icons.business_outlined, size: 16, color: theme.colorScheme.primary),
+                    const SizedBox(width: 6),
+                    Flexible(child: Text('Part of ${s.business!.name}', style: theme.textTheme.bodyMedium)),
+                  ],
+                ),
               if (s.contact.isNotEmpty)
                 Text(s.contact, style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
               const SizedBox(height: 6),

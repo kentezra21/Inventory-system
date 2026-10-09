@@ -73,6 +73,10 @@ services:
       CONTROL_SUPPORT_CONTACT: ${CONTROL_SUPPORT_CONTACT:-Contact your NK Flow provider}
       CONTROL_TIMEZONE: ${CONTROL_TIMEZONE:-Africa/Nairobi}
       CORS_ORIGINS: ${CORS_ORIGINS:-*}
+      # The installer and Android apps offered on the Get NK Flow page (/get).
+      CONTROL_DOWNLOADS_DIR: /downloads
+    volumes:
+      - ./installer/out:/downloads:ro
     ports:
       - "${CONTROL_PORT:-8090}:8090"
 

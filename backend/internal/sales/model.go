@@ -23,30 +23,45 @@ const (
 	maxPriceCents = 1e12
 )
 
-var paymentMethods = map[string]bool{"cash": true, "card": true, "mobile": true, "other": true}
+var paymentMethods = map[string]bool{"cash": true, "card": true, "mobile": true, "other": true, "credit": true}
+
+// Payment statuses of a sale: anything owed on credit makes it unpaid until
+// money comes in, partial while some is still owed.
+const (
+	PaymentPaid    = "paid"
+	PaymentPartial = "partial"
+	PaymentUnpaid  = "unpaid"
+)
 
 type Sale struct {
-	ID            uuid.UUID  `json:"id"`
-	ClientSaleID  uuid.UUID  `json:"client_sale_id"`
-	ReceiptNo     int64      `json:"receipt_no"`
-	LocationID    uuid.UUID  `json:"location_id"`
-	CashierID     uuid.UUID  `json:"cashier_id"`
-	CashierName   string     `json:"cashier_name"`
-	SubtotalCents int64      `json:"subtotal_cents"` // excluding tax, after discount
-	TaxCents      int64      `json:"tax_cents"`
-	DiscountCents int64      `json:"discount_cents"`
-	TotalCents    int64      `json:"total_cents"` // what the customer pays
-	Status        string     `json:"status"`
-	NeedsReview   bool       `json:"needs_review"` // sold more than was on hand
-	CreatedAt     time.Time  `json:"created_at"`
-	CustomerName  string     `json:"customer_name"`
-	CustomerPhone string     `json:"customer_phone"`
-	Items         []Item     `json:"items"`
-	Payments      []Payment  `json:"payments"`
-	ItemCount     float64    `json:"item_count"`
-	ChangeCents   *int64     `json:"change_cents,omitempty"` // only on create: cash to hand back
-	Duplicate     bool       `json:"duplicate,omitempty"`    // only on create: already recorded
-	StockAfter    []StockQty `json:"stock_after,omitempty"`  // only on create: on hand after the sale
+	ID            uuid.UUID `json:"id"`
+	ClientSaleID  uuid.UUID `json:"client_sale_id"`
+	ReceiptNo     int64     `json:"receipt_no"`
+	LocationID    uuid.UUID `json:"location_id"`
+	CashierID     uuid.UUID `json:"cashier_id"`
+	CashierName   string    `json:"cashier_name"`
+	SubtotalCents int64     `json:"subtotal_cents"` // excluding tax, after discount
+	TaxCents      int64     `json:"tax_cents"`
+	DiscountCents int64     `json:"discount_cents"`
+	TotalCents    int64     `json:"total_cents"` // what the customer pays
+	Status        string    `json:"status"`
+	NeedsReview   bool      `json:"needs_review"` // sold more than was on hand
+	CreatedAt     time.Time `json:"created_at"`
+	CustomerName  string    `json:"customer_name"`
+	CustomerPhone string    `json:"customer_phone"`
+	Items         []Item    `json:"items"`
+	Payments      []Payment `json:"payments"`
+	// Credit: what was owed when the sale was made, what has been paid off
+	// since, what's still owed, and so unpaid / partial / paid.
+	CreditCents    int64           `json:"credit_cents"`
+	RepaidCents    int64           `json:"repaid_cents"`
+	BalanceCents   int64           `json:"balance_cents"`
+	PaymentStatus  string          `json:"payment_status"`
+	CreditPayments []CreditPayment `json:"credit_payments,omitempty"` // only on one sale
+	ItemCount      float64         `json:"item_count"`
+	ChangeCents    *int64          `json:"change_cents,omitempty"` // only on create: cash to hand back
+	Duplicate      bool            `json:"duplicate,omitempty"`    // only on create: already recorded
+	StockAfter     []StockQty      `json:"stock_after,omitempty"`  // only on create: on hand after the sale
 }
 
 type Item struct {
@@ -151,7 +166,7 @@ func (in *CreateInput) Normalize(now time.Time) error {
 		p.Method = strings.ToLower(strings.TrimSpace(p.Method))
 		p.Reference = strings.TrimSpace(p.Reference)
 		if !paymentMethods[p.Method] {
-			return httpx.BadRequest("payment method must be cash, card, mobile or other")
+			return httpx.BadRequest("payment method must be cash, card, mobile, other or credit")
 		}
 		if p.AmountCents <= 0 {
 			return httpx.BadRequest("payment amounts must be greater than 0")
@@ -174,7 +189,33 @@ func (in *CreateInput) Normalize(now time.Time) error {
 	if in.CustomerName != "" && in.CustomerPhone == "" && !in.Offline {
 		return httpx.BadRequest("add the customer's phone number too, so their visits can be counted")
 	}
+	if in.HasCredit() && !in.Offline && (in.CustomerName == "" || in.CustomerPhone == "") {
+		return httpx.BadRequest("a sale on credit needs the customer's name and phone number")
+	}
 	return nil
+}
+
+// HasCredit reports whether any of the sale is paid on credit.
+func (in *CreateInput) HasCredit() bool {
+	for _, p := range in.Payments {
+		if p.Method == "credit" {
+			return true
+		}
+	}
+	return false
+}
+
+// paymentStatus is unpaid while none of the sale has been paid, partial
+// while some of it is still owed, and paid once nothing is.
+func paymentStatus(total, credit, repaid int64) string {
+	switch balance := credit - repaid; {
+	case balance <= 0:
+		return PaymentPaid
+	case balance >= total:
+		return PaymentUnpaid
+	default:
+		return PaymentPartial
+	}
 }
 
 // NormalizePhone keeps digits and a leading +, so "0712 345-678" and

@@ -8,8 +8,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'local_db.dart';
 
+/// The till's offline copy of the catalog and its unsent sales. Each shop
+/// saved on the device has its own, so switching shops never mixes them.
 final localDbProvider = Provider<LocalDb>((ref) {
-  final db = LocalDb.open(ApiConfig.demoMode ? 'pos_demo' : 'pos');
+  final key = ref.watch(currentShopProvider.select((s) => s?.localKey ?? ''));
+  final db = LocalDb.open(ApiConfig.demoMode ? 'pos_demo' : (key.isEmpty ? 'pos' : 'pos_$key'));
   ref.onDispose(db.close);
   return db;
 });

@@ -71,11 +71,17 @@ class ServerAddress extends Notifier<String> {
         'Couldn’t reach an NK Flow server at $url. Check this device is on the shop’s Wi-Fi and the shop’s computer is on.',
       );
     }
+    await switchTo(url);
+    return url;
+  }
+
+  /// Switches to a shop already set up on this device, without checking it
+  /// answers first (it may be offline; the till still works).
+  Future<void> switchTo(String url) async {
     state = url;
     try {
       await ref.read(serverAddressStorageProvider)?.write(url);
     } catch (_) {}
-    return url;
   }
 }
 

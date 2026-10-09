@@ -38,7 +38,29 @@ class _ShopsPageState extends ConsumerState<ShopsPage> {
         onRetry: () => refreshAll(ref),
         builder: (all) {
           final q = _query.toLowerCase();
-          final list = all.where((s) => q.isEmpty || '${s.name} ${s.contact}'.toLowerCase().contains(q)).toList();
+          final list = all
+              .where((s) => q.isEmpty || '${s.name} ${s.contact} ${s.business?.name ?? ''}'.toLowerCase().contains(q))
+              .toList();
+          // An owner's shops are shown together under their business.
+          final groups = <String, List<Installation>>{};
+          final alone = <Installation>[];
+          for (final s in list) {
+            if (s.business == null) {
+              alone.add(s);
+            } else {
+              groups.putIfAbsent(s.business!.id, () => []).add(s);
+            }
+          }
+          final businesses = groups.values.toList()
+            ..sort((a, b) => a.first.business!.name.toLowerCase().compareTo(b.first.business!.name.toLowerCase()));
+          var n = 0;
+          Widget card(Installation s, {bool indent = false}) => FadeSlideIn(
+            index: n++,
+            child: Padding(
+              padding: EdgeInsets.only(bottom: 10, left: indent ? 20 : 0),
+              child: _ShopCard(s),
+            ),
+          );
           return ConsolePage(
             children: [
               Wrap(
@@ -67,12 +89,19 @@ class _ShopsPageState extends ConsumerState<ShopsPage> {
                   padding: EdgeInsets.all(32),
                   child: Center(child: Text('No shop matches.')),
                 )
-              else
-                for (final (i, s) in list.indexed)
-                  FadeSlideIn(
-                    index: i,
-                    child: Padding(padding: const EdgeInsets.only(bottom: 10), child: _ShopCard(s)),
+              else ...[
+                for (final shops in businesses) ...[
+                  _BusinessHeader(business: shops.first.business!, shops: shops),
+                  for (final s in shops) card(s, indent: true),
+                  const SizedBox(height: 8),
+                ],
+                if (businesses.isNotEmpty && alone.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
+                    child: Text('Single shops', style: Theme.of(context).textTheme.titleSmall),
                   ),
+                for (final s in alone) card(s),
+              ],
               const SizedBox(height: 72), // room for the button
             ],
           );
@@ -162,6 +191,148 @@ class _ShopCard extends StatelessWidget {
   }
 }
 
+/// The heading over one owner's shops, with a quick way to add another.
+class _BusinessHeader extends ConsumerWidget {
+  const _BusinessHeader({required this.business, required this.shops});
+
+  final ShopBusiness business;
+  final List<Installation> shops;
+
+  Future<void> _rename(BuildContext context, WidgetRef ref) async {
+    final name = TextEditingController(text: business.name);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Rename business'),
+        content: TextField(
+          controller: name,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: 'Business name'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Save')),
+        ],
+      ),
+    );
+    if (ok != true || name.text.trim().isEmpty || !context.mounted) return;
+    try {
+      await ref.read(consoleApiProvider).renameBusiness(business.id, name.text.trim());
+      refreshAll(ref);
+    } on ApiException catch (e) {
+      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final up = shops.where((s) => s.status == ShopStatus.up).length;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 4, 0, 8),
+      child: Row(
+        children: [
+          Icon(Icons.business_outlined, size: 20, color: theme.colorScheme.primary),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(text: business.name, style: theme.textTheme.titleMedium),
+                  TextSpan(
+                    text: '   ${shops.length} shops · $up up',
+                    style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                  ),
+                ],
+              ),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          IconButton(
+            tooltip: 'Rename business',
+            onPressed: () => _rename(context, ref),
+            icon: const Icon(Icons.edit_outlined, size: 18),
+          ),
+          TextButton.icon(
+            onPressed: () => showAddShop(context, business: business.name),
+            icon: const Icon(Icons.add, size: 18),
+            label: const Text('Add shop here'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The business a shop belongs to: type an existing name to add the shop to
+/// it (names are suggested), a new name to start one, or leave it empty.
+class BusinessField extends ConsumerStatefulWidget {
+  const BusinessField({super.key, required this.controller});
+
+  final TextEditingController controller;
+
+  @override
+  ConsumerState<BusinessField> createState() => _BusinessFieldState();
+}
+
+class _BusinessFieldState extends ConsumerState<BusinessField> {
+  final _focus = FocusNode();
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final names = {
+      for (final s in ref.watch(shopsProvider).value ?? const <Installation>[])
+        if (s.business != null) s.business!.name,
+    }.toList()..sort();
+    return RawAutocomplete<String>(
+      textEditingController: widget.controller,
+      focusNode: _focus,
+      optionsBuilder: (v) {
+        final q = v.text.trim().toLowerCase();
+        return names.where((n) => n.toLowerCase().contains(q) && n.toLowerCase() != q);
+      },
+      fieldViewBuilder: (context, controller, focus, onSubmit) => TextField(
+        controller: controller,
+        focusNode: focus,
+        decoration: const InputDecoration(
+          labelText: 'Business (optional)',
+          hintText: 'Owner’s business, for owners with several shops',
+          helperText: 'Shops with the same business are grouped together.',
+        ),
+      ),
+      optionsViewBuilder: (context, onSelected, options) => Align(
+        alignment: Alignment.topLeft,
+        child: Material(
+          elevation: 4,
+          borderRadius: BorderRadius.circular(8),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 200, maxWidth: 400),
+            child: ListView(
+              padding: EdgeInsets.zero,
+              shrinkWrap: true,
+              children: [
+                for (final o in options)
+                  ListTile(
+                    dense: true,
+                    leading: const Icon(Icons.business_outlined, size: 18),
+                    title: Text(o),
+                    onTap: () => onSelected(o),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _NoShops extends StatelessWidget {
   const _NoShops();
 
@@ -187,11 +358,16 @@ class _NoShops extends StatelessWidget {
 }
 
 /// Asks for a name, registers the shop and shows its sign-up code once.
-Future<void> showAddShop(BuildContext context) =>
-    showDialog<void>(context: context, builder: (_) => const _AddShopDialog());
+/// [business] starts it under an owner's business.
+Future<void> showAddShop(BuildContext context, {String business = ''}) => showDialog<void>(
+  context: context,
+  builder: (_) => _AddShopDialog(business: business),
+);
 
 class _AddShopDialog extends ConsumerStatefulWidget {
-  const _AddShopDialog();
+  const _AddShopDialog({this.business = ''});
+
+  final String business;
 
   @override
   ConsumerState<_AddShopDialog> createState() => _AddShopDialogState();
@@ -200,6 +376,7 @@ class _AddShopDialog extends ConsumerStatefulWidget {
 class _AddShopDialogState extends ConsumerState<_AddShopDialog> {
   final _name = TextEditingController();
   final _contact = TextEditingController();
+  late final _business = TextEditingController(text: widget.business);
   var _busy = false;
   String? _error;
   NewSignupCode? _code;
@@ -208,6 +385,7 @@ class _AddShopDialogState extends ConsumerState<_AddShopDialog> {
   void dispose() {
     _name.dispose();
     _contact.dispose();
+    _business.dispose();
     super.dispose();
   }
 
@@ -221,7 +399,9 @@ class _AddShopDialogState extends ConsumerState<_AddShopDialog> {
       _error = null;
     });
     try {
-      final (_, code) = await ref.read(consoleApiProvider).createShop(_name.text.trim(), _contact.text.trim());
+      final (_, code) = await ref
+          .read(consoleApiProvider)
+          .createShop(_name.text.trim(), _contact.text.trim(), business: _business.text.trim());
       refreshAll(ref);
       if (mounted) setState(() => _code = code);
     } on ApiException catch (e) {
@@ -255,6 +435,8 @@ class _AddShopDialogState extends ConsumerState<_AddShopDialog> {
                       controller: _contact,
                       decoration: const InputDecoration(labelText: 'Contact (optional)', hintText: 'Name and phone'),
                     ),
+                    const SizedBox(height: 12),
+                    BusinessField(controller: _business),
                     if (_error != null)
                       Padding(
                         padding: const EdgeInsets.only(top: 12),
@@ -275,11 +457,15 @@ class _AddShopDialogState extends ConsumerState<_AddShopDialog> {
   }
 }
 
+/// The page a new shop opens to download NK Flow and set up, with its code.
+String signupLink(NewSignupCode code) =>
+    '${ConsoleConfig.demoMode ? 'https://console.example.com' : ConsoleConfig.baseUrl}/get?code=${code.code}';
+
 /// The message to send a shop's owner with their sign-up code.
 String signupMessage(String shopName, NewSignupCode code) =>
-    'Your NK Flow sign-up code for $shopName is ${code.code}\n'
-    'Sign in to the NK Flow Inventory app as the owner and enter it when asked. '
-    'It works once, until ${day(code.expiresAt.toLocal())}.';
+    'Welcome to NK Flow! Your sign-up code for $shopName is ${code.code}\n'
+    'Download NK Flow and follow the steps here: ${signupLink(code)}\n'
+    'The code works once, until ${day(code.expiresAt.toLocal())}.';
 
 /// Shows a new sign-up code, once, with how the shop uses it.
 class SignupCodeReveal extends StatelessWidget {
@@ -342,13 +528,18 @@ class SignupCodeReveal extends StatelessWidget {
               icon: const Icon(Icons.chat_outlined, size: 18),
               label: const Text('Copy message for WhatsApp'),
             ),
+            OutlinedButton.icon(
+              onPressed: () => copy(signupLink(code), 'Link'),
+              icon: const Icon(Icons.link, size: 18),
+              label: const Text('Copy download link'),
+            ),
           ],
         ),
         const SizedBox(height: 20),
         Text('At the shop', style: theme.textTheme.titleSmall),
         const SizedBox(height: 6),
         for (final (i, step) in [
-          'Install and start NK Flow on the shop’s computer.',
+          'Open the download link and install NK Flow on the shop’s computer.',
           'Sign in to the Inventory app as the owner.',
           'Enter the code under “Activate NK Flow”. The shop shows as up here within a minute.',
         ].indexed)

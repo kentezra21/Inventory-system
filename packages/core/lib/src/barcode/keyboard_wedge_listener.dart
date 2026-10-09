@@ -10,12 +10,7 @@ import 'barcode_utils.dart';
 /// Scans are ignored while a text field has focus; the field receives the
 /// typed code instead (see `BarcodeInput`).
 class KeyboardWedgeListener extends StatefulWidget {
-  const KeyboardWedgeListener({
-    super.key,
-    required this.onBarcode,
-    required this.child,
-    this.enabled = true,
-  });
+  const KeyboardWedgeListener({super.key, required this.onBarcode, required this.child, this.enabled = true});
 
   final ValueChanged<String> onBarcode;
   final Widget child;

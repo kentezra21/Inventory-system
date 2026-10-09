@@ -196,16 +196,30 @@ class _SalePageState extends ConsumerState<SalePage> {
 
     final appBar = AppBar(
       titleSpacing: 16,
-      title: const Row(
+      title: Row(
         children: [
-          AppLogo(icon: Icons.point_of_sale_rounded, size: 30),
-          SizedBox(width: 10),
-          Flexible(child: Text('Point of Sale', overflow: TextOverflow.ellipsis)),
+          const AppLogo(icon: Icons.point_of_sale_rounded, size: 30),
+          const SizedBox(width: 10),
+          // An owner with several shops switches between them here; the
+          // sale in progress belongs to the shop it was started in.
+          if (ServerAddress.changeable)
+            Flexible(child: ShopSwitcher(onSwitched: () => ref.read(cartProvider.notifier).clear()))
+          else
+            const Flexible(child: Text('Point of Sale', overflow: TextOverflow.ellipsis)),
         ],
       ),
       actions: [
         const SyncIndicator(),
         const SizedBox(width: 4),
+        // Pro: worker hours and credit sales.
+        ClockButton(compact: !wide),
+        const SizedBox(width: 4),
+        if (ref.watch(licenseInfoProvider).has(Feature.creditSales))
+          IconButton(
+            tooltip: 'Credit: customers who owe',
+            icon: const Icon(Icons.account_balance_wallet_outlined),
+            onPressed: () => context.push('/credit'),
+          ),
         const _TodayButton(),
         const SizedBox(width: 8),
         if (user != null) _UserMenu(user: user, onLogout: _logout),

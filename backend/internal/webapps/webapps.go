@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
 
 	"github.com/kentezra21/inventory-system/backend/internal/httpx"
 )
@@ -22,8 +23,11 @@ import (
 var Apps = []string{"pos", "inventory"}
 
 // Mount serves each app under /<name>/ from dir/<name>, falling back to its
-// index.html for in-app routes, and sends / to the Inventory app.
+// index.html for in-app routes, and sends / to the Inventory app. Files are
+// compressed: phones on a weak Wi-Fi load the apps several times faster.
 func Mount(r chi.Router, dir string) {
+	r = r.With(middleware.Compress(5, "text/html", "text/css", "application/javascript", "text/javascript",
+		"application/json", "application/wasm", "image/svg+xml"))
 	for _, app := range Apps {
 		root := filepath.Join(dir, app)
 		prefix := "/" + app + "/"

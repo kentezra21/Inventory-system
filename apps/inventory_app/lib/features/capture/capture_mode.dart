@@ -4,9 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// Whether stock can be entered now. Kept for the session (so a switch made
 /// from a dialog isn't lost) and re-fetched before every stock entry.
-final captureModeProvider = AsyncNotifierProvider<CaptureModeController, CaptureMode>(
-  CaptureModeController.new,
-);
+final captureModeProvider = AsyncNotifierProvider<CaptureModeController, CaptureMode>(CaptureModeController.new);
 
 class CaptureModeController extends AsyncNotifier<CaptureMode> {
   @override

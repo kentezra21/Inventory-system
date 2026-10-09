@@ -33,6 +33,7 @@ void main() {
     String? plan,
     String billing = 'active',
     PrinterSettings? printer,
+    bool signIn = true,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -51,6 +52,8 @@ void main() {
         localDbProvider.overrideWithValue(db),
         connectivityProvider.overrideWith((ref) => network.connected.stream),
         tokenStorageProvider.overrideWithValue(InMemoryTokenStorage()),
+        savedShopsStorageProvider.overrideWithValue(InMemoryTokenStorage()),
+        serverAddressStorageProvider.overrideWithValue(InMemoryTokenStorage()),
         printerStorageProvider.overrideWithValue(printerStorage),
         receiptHeaderStorageProvider.overrideWithValue(InMemoryTokenStorage()),
         printerTransportsProvider.overrideWithValue(printers),
@@ -66,6 +69,7 @@ void main() {
     );
     await tester.pumpWidget(UncontrolledProviderScope(container: container, child: const PosApp()));
     await tester.pumpAndSettle();
+    if (!signIn) return container;
     await tester.runAsync(() => container.read(authControllerProvider.notifier).login('cashier@shop.com', 'x'));
     await settle(tester);
     return container;
@@ -139,6 +143,69 @@ void main() {
     }
   }
 
+  testWidgets('selling on credit: part now, the rest owed, paid off later at the till', (tester) async {
+    final c = await pumpApp(tester, const Size(1440, 900));
+    await scan(tester, '6161100220011'); // sugar 185.00
+    await tester.tap(find.textContaining('Charge'));
+    await settle(tester);
+    await tester.tap(find.text('Credit'));
+    await settle(tester);
+    await tester.enterText(find.widgetWithText(TextField, 'Paid now in cash (optional)'), '50');
+    await settle(tester);
+    expect(find.text('135.00'), findsOneWidget, reason: 'owed on credit');
+    await tester.tap(find.textContaining('Complete'));
+    await settle(tester);
+    expect(find.textContaining('needs the customer'), findsOneWidget);
+
+    await tester.enterText(find.widgetWithText(TextField, 'Customer phone'), '0700 123 456');
+    await tester.enterText(find.widgetWithText(TextField, 'Customer name'), 'Mary');
+    await tester.tap(find.textContaining('Complete'));
+    await settle(tester);
+    expect(find.text('Sale complete'), findsOneWidget);
+    expect(find.text('Partly paid'), findsOneWidget);
+    expect(find.text('Balance due'), findsOneWidget);
+    await tester.tap(find.text('New sale'));
+    await settle(tester);
+
+    // Mary comes back and pays the rest.
+    await tester.tap(find.byTooltip('Credit: customers who owe'));
+    await settle(tester);
+    await tester.tap(find.text('Mary'));
+    await settle(tester);
+    await tester.tap(find.text('Record payment'));
+    await settle(tester);
+    await tester.tap(find.text('Save payment'));
+    await settle(tester);
+    expect(find.text('Paid in full'), findsOneWidget);
+    await done(tester, c);
+  });
+
+  testWidgets('Basic: no credit at checkout', (tester) async {
+    final c = await pumpApp(tester, const Size(1440, 900), plan: 'basic');
+    await scan(tester, '6161100220011');
+    await tester.tap(find.textContaining('Charge'));
+    await settle(tester);
+    expect(find.text('Credit'), findsNothing);
+    expect(find.byTooltip('Credit: customers who owe'), findsNothing);
+    await tester.tap(find.text('Back to cart'));
+    await settle(tester);
+    await done(tester, c);
+  });
+
+  testWidgets('a cashier clocks in and out at the till', (tester) async {
+    final c = await pumpApp(tester, const Size(1440, 900));
+    await tester.tap(find.text('Clock in'));
+    await settle(tester);
+    expect(find.textContaining('On shift'), findsOneWidget);
+    await tester.tap(find.textContaining('On shift'));
+    await settle(tester);
+    await tester.tap(find.widgetWithText(FilledButton, 'Clock out'));
+    await settle(tester);
+    expect(find.text('Clock in'), findsOneWidget);
+    expect(backend.shifts.single['ended_at'], isNotNull);
+    await done(tester, c);
+  });
+
   testWidgets('a sale with a customer; the receipt shows VAT as included', (tester) async {
     final c = await pumpApp(tester, const Size(1440, 900));
     await scan(tester, '6161100110012'); // milk: VAT exempt
@@ -159,6 +226,57 @@ void main() {
     expect(find.text('VAT 16% included'), findsOneWidget);
     expect(find.text('25.52'), findsOneWidget);
     expect(find.text('VAT exempt items'), findsOneWidget);
+    await done(tester, c);
+  });
+
+  for (final (name, size) in [('desktop', const Size(1440, 900)), ('phone', const Size(390, 844))]) {
+    testWidgets('a new employee joins with a code from their manager on $name', (tester) async {
+      final c = await pumpApp(tester, size, signIn: false);
+      await tester.tap(find.text('New staff? Join with a code'));
+      await tester.pumpAndSettle();
+      expect(find.text('Create your account'), findsOneWidget);
+
+      Future<void> fill(String hint, String text) async {
+        final field = find.widgetWithText(TextFormField, hint);
+        await tester.ensureVisible(field);
+        await tester.enterText(field, text);
+      }
+
+      await fill('K7QM-4XPT', 'aaaa aaaa');
+      await fill('As it should show on receipts', 'Wanjiru Kamau');
+      await fill('you@example.com', 'wanjiru@shop.com');
+      await fill('At least 8 characters', 'till-pass-1');
+      await tester.ensureVisible(find.text('Create account'));
+      await tester.tap(find.text('Create account'));
+      await settle(tester);
+      expect(find.textContaining('join code isn’t right'), findsOneWidget);
+
+      await fill('K7QM-4XPT', 'k7qm-4xpt');
+      await tester.tap(find.text('Create account'));
+      await settle(tester);
+      expect(find.text('No items yet'), findsOneWidget, reason: 'signed in at the till');
+      await done(tester, c);
+    });
+  }
+
+  testWidgets('an owner with two shops switches the till between them', (tester) async {
+    final c = await pumpApp(tester, const Size(1440, 900));
+    final first = c.read(serverAddressProvider);
+    expect(c.read(savedShopsProvider).map((s) => s.url), [first], reason: 'signing in saves the shop');
+    await tester.runAsync(
+      () => c.read(savedShopsProvider.notifier).remember('http://192.168.8.30:8080', name: 'Kilimani shop'),
+    );
+    expect(c.read(savedShopsProvider).last.localKey, '192_168_8_30_8080', reason: 'its own offline sales');
+
+    await scan(tester, DemoBackend.sampleBarcodes.first);
+    expect(c.read(cartProvider), hasLength(1));
+    await tester.tap(find.byTooltip('Switch shop'));
+    await tester.pumpAndSettle();
+    expect(find.text('Add a shop'), findsOneWidget);
+    await tester.tap(find.text('Kilimani shop'));
+    await settle(tester);
+    expect(c.read(serverAddressProvider), 'http://192.168.8.30:8080');
+    expect(c.read(cartProvider), isEmpty, reason: 'a sale stays with the shop it was started in');
     await done(tester, c);
   });
 

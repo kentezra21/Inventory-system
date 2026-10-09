@@ -3,26 +3,41 @@ import '../money.dart';
 import '../quantity.dart';
 import '../ui/receipt_view.dart' show formatDate, formatTime, vatBreakdown;
 
-/// What a shop prints at the top and bottom of its receipts. Set by a manager
-/// in the Inventory app; every till prints the same.
+/// The company information a shop prints at the top of its receipts, and
+/// the footer. Set by a manager in the Inventory app (Pro); every till
+/// prints the same.
 class ReceiptHeader {
-  const ReceiptHeader({this.shopName = '', this.address = '', this.phone = '', this.taxPin = '', this.footer = ''});
+  const ReceiptHeader({
+    this.shopName = '',
+    this.address = '',
+    this.phone = '',
+    this.email = '',
+    this.website = '',
+    this.taxPin = '',
+    this.footer = '',
+  });
 
   factory ReceiptHeader.fromJson(Map<String, dynamic> json) => ReceiptHeader(
     shopName: json['shop_name'] as String? ?? '',
     address: json['address'] as String? ?? '',
     phone: json['phone'] as String? ?? '',
+    email: json['email'] as String? ?? '',
+    website: json['website'] as String? ?? '',
     taxPin: json['tax_pin'] as String? ?? '',
     footer: json['footer'] as String? ?? '',
   );
 
+  /// The company's name.
   final String shopName;
 
   /// May span several lines.
   final String address;
   final String phone;
+  final String email;
+  final String website;
 
-  /// The shop's KRA PIN, printed as "PIN: ...".
+  /// The shop's tax or VAT registration number (in Kenya, the KRA PIN),
+  /// printed as "Tax no: ...".
   final String taxPin;
 
   /// Printed at the bottom, e.g. "Goods once sold are not returnable". May
@@ -35,6 +50,8 @@ class ReceiptHeader {
     'shop_name': shopName,
     'address': address,
     'phone': phone,
+    'email': email,
+    'website': website,
     'tax_pin': taxPin,
     'footer': footer,
   };
@@ -85,7 +102,9 @@ List<ReceiptLine> layoutReceipt(Sale sale, ReceiptHeader header, {int columns = 
     if (l.trim().isNotEmpty) center(l.trim());
   }
   if (header.phone.trim().isNotEmpty) center('Tel: ${header.phone.trim()}');
-  if (header.taxPin.trim().isNotEmpty) center('PIN: ${header.taxPin.trim()}');
+  if (header.email.trim().isNotEmpty) center(header.email.trim());
+  if (header.website.trim().isNotEmpty) center(header.website.trim());
+  if (header.taxPin.trim().isNotEmpty) center('Tax no: ${header.taxPin.trim()}');
   if (out.isNotEmpty) out.add(const ReceiptLine(''));
 
   if (copy) {
@@ -139,6 +158,13 @@ List<ReceiptLine> layoutReceipt(Sale sale, ReceiptHeader header, {int columns = 
       pair(label, formatCents(p.amountCents));
     }
   }
+  if (sale.onCredit) {
+    // Paid off since: on a reprint, each payment and what's still owed.
+    for (final c in sale.creditPayments) {
+      pair('Paid ${formatDate(c.createdAt)} (${paymentLabel(c.method)})', formatCents(c.amountCents));
+    }
+    pair(sale.balanceCents > 0 ? 'BALANCE DUE' : 'PAID IN FULL', formatCents(sale.balanceCents), bold: true);
+  }
   divider();
 
   final footer = header.footer.trim().isEmpty ? ReceiptHeader.defaultFooter : header.footer.trim();
@@ -160,6 +186,14 @@ String paymentLabel(PaymentMethod m) => switch (m) {
   PaymentMethod.card => 'Card',
   PaymentMethod.mobile => 'Mobile money',
   PaymentMethod.other => 'Other',
+  PaymentMethod.credit => 'On credit',
+};
+
+/// "Unpaid", "Partly paid" or "Paid".
+String paymentStatusLabel(PaymentStatus s) => switch (s) {
+  PaymentStatus.unpaid => 'Unpaid',
+  PaymentStatus.partial => 'Partly paid',
+  PaymentStatus.paid => 'Paid',
 };
 
 /// Breaks [text] into lines of at most [width] characters, at spaces where

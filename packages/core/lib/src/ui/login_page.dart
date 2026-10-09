@@ -5,7 +5,9 @@ import '../api/api_exception.dart';
 import '../api/server_address.dart';
 import '../auth/providers.dart';
 import '../config.dart';
+import 'join_page.dart';
 import 'server_picker.dart';
+import 'shop_switcher.dart';
 import 'widgets.dart';
 
 /// Email/password sign-in shared by both apps. On success the auth
@@ -129,6 +131,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
               const SizedBox(height: 20),
             ],
             if (ServerAddress.changeable) ...[const ServerPicker(), const SizedBox(height: 20)],
+            const SavedShopChips(),
             _FieldLabel('Email'),
             TextFormField(
               controller: _email,
@@ -174,6 +177,19 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                   ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2))
                   : const Text('Sign in'),
             ),
+            if (!ApiConfig.demoMode) ...[
+              const SizedBox(height: 16),
+              TextButton(
+                onPressed: _busy
+                    ? null
+                    : () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => JoinPage(appName: widget.appName, icon: widget.icon),
+                        ),
+                      ),
+                child: const Text('New staff? Join with a code'),
+              ),
+            ],
           ],
         ),
       ),

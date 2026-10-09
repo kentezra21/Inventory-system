@@ -109,6 +109,32 @@ void main() {
     expect(find.text('Waiting for sign-up'), findsWidgets);
   });
 
+  testWidgets('an owner’s shops are grouped under their business', (tester) async {
+    final c = await pumpConsole(tester, const Size(1440, 900));
+    await signIn(tester);
+    await go(tester, c, '/shops');
+    expect(find.text('Single shops'), findsOneWidget);
+    expect(find.textContaining('2 shops'), findsOneWidget);
+
+    await tester.tap(find.text('Add shop here'));
+    await settle(tester);
+    expect(find.widgetWithText(TextField, 'Business (optional)'), findsOneWidget);
+    expect(find.text('Kamau Traders'), findsWidgets, reason: 'the business is filled in');
+    await tester.enterText(find.widgetWithText(TextField, 'Shop name'), 'Kamau Ruiru');
+    await tester.tap(find.widgetWithText(FilledButton, 'Add shop'));
+    await settle(tester);
+    await tester.tap(find.text('Done'));
+    await settle(tester);
+    expect(find.textContaining('3 shops'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Rename business'));
+    await settle(tester);
+    await tester.enterText(find.widgetWithText(TextField, 'Business name'), 'Kamau Group');
+    await tester.tap(find.text('Save'));
+    await settle(tester);
+    expect(find.textContaining('Kamau Group', findRichText: true), findsOneWidget);
+  });
+
   testWidgets('a shop page shows sign-up and copy warnings', (tester) async {
     final c = await pumpConsole(tester, const Size(1440, 1400));
     await signIn(tester);
@@ -151,6 +177,8 @@ void main() {
     expect(find.text('Plan & billing'), findsOneWidget);
     expect(find.textContaining('Overdue · locks'), findsOneWidget);
 
+    await tester.ensureVisible(find.text('Record payment'));
+    await settle(tester);
     await tester.tap(find.text('Record payment'));
     await settle(tester);
     await tester.enterText(find.widgetWithText(TextField, 'Note (optional)'), 'M-Pesa QX12');
@@ -160,7 +188,11 @@ void main() {
     expect(find.textContaining('M-Pesa QX12'), findsOneWidget);
 
     // Upgrade to Pro, but keep receipts archive off for this shop.
+    await tester.ensureVisible(find.text('Pro').first);
+    await settle(tester);
     await tester.tap(find.text('Pro').first);
+    await settle(tester);
+    await tester.ensureVisible(find.widgetWithText(SwitchListTile, 'Receipt archive'));
     await settle(tester);
     await tester.tap(find.widgetWithText(SwitchListTile, 'Receipt archive'));
     await settle(tester);

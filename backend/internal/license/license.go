@@ -42,6 +42,14 @@ const (
 	FeatureExpiryTracking Feature = "expiry_tracking"
 	// Kept copies of printed receipts for auditing.
 	FeatureReceiptArchive Feature = "receipt_archive"
+	// Selling on credit, and recording what customers pay off later.
+	FeatureCreditSales Feature = "credit_sales"
+	// The company details printed at the top of receipts.
+	FeatureCompanyInfo Feature = "company_info"
+	// Weekly and monthly reports, to read or download.
+	FeaturePeriodReports Feature = "period_reports"
+	// Clocking in and out, and hours worked per person.
+	FeatureStaffHours Feature = "staff_hours"
 )
 
 // FeatureInfo describes a feature for the console and the apps.
@@ -59,6 +67,10 @@ var Catalog = []FeatureInfo{
 	{FeatureProductInsights, "Product insights", "Fast and slow movers, and how long stock takes to sell out."},
 	{FeatureExpiryTracking, "Expiry tracking", "Expiry dates on stock, with warnings before food expires."},
 	{FeatureReceiptArchive, "Receipt archive", "Copies of every receipt kept for auditing."},
+	{FeatureCreditSales, "Credit sales", "Sell on credit and record what customers pay off later: unpaid, partly paid, paid."},
+	{FeatureCompanyInfo, "Company information", "The company's name, address, contacts and tax PIN printed at the top of receipts."},
+	{FeaturePeriodReports, "Weekly & monthly reports", "Reports for any week or month, to read or download as PDF or CSV."},
+	{FeatureStaffHours, "Worker hours", "Staff clock in and out; hours worked per person and per week."},
 }
 
 // Defaults are each plan's features and scanning-device limit.

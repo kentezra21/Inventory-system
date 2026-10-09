@@ -14,6 +14,22 @@ class DemoControl implements HttpClientAdapter {
   final DateTime _now;
   final _rng = Random(11);
   final _shops = <Map<String, dynamic>>[];
+  var _nextBusiness = 1;
+
+  /// Puts a shop under the business called [name] (made if new), or none.
+  void _setBusiness(Map<String, dynamic> shop, String? name) {
+    name = (name ?? '').trim();
+    if (name.isEmpty) {
+      shop['business'] = null;
+      return;
+    }
+    final existing = _shops
+        .map((s) => s['business'] as Map<String, dynamic>?)
+        .where((b) => b != null && (b['name'] as String).toLowerCase() == name!.toLowerCase())
+        .firstOrNull;
+    shop['business'] = existing ?? {'id': 'demo-business-${_nextBusiness++}', 'name': name};
+  }
+
   final _incidents = <Map<String, dynamic>>[];
   final _errors = <Map<String, dynamic>>[];
   var _tokens = 0;
@@ -50,6 +66,10 @@ class DemoControl implements HttpClientAdapter {
     {'key': 'product_insights', 'label': 'Product insights', 'about': 'Fast and slow movers, time to sell out.'},
     {'key': 'expiry_tracking', 'label': 'Expiry tracking', 'about': 'Expiry dates on stock.'},
     {'key': 'receipt_archive', 'label': 'Receipt archive', 'about': 'Copies of receipts for auditing.'},
+    {'key': 'credit_sales', 'label': 'Credit sales', 'about': 'Sell on credit; track unpaid, partly paid and paid.'},
+    {'key': 'company_info', 'label': 'Company information', 'about': 'Company details at the top of receipts.'},
+    {'key': 'period_reports', 'label': 'Weekly & monthly reports', 'about': 'Reports to read or download.'},
+    {'key': 'staff_hours', 'label': 'Worker hours', 'about': 'Clock in and out; hours per person.'},
   ];
 
   /// Adds the evaluated license to a shop, the way the control plane does.
@@ -102,6 +122,8 @@ class DemoControl implements HttpClientAdapter {
     ];
     for (final (i, (name, contact, status, pos, inv, uptime)) in shops.indexed) {
       final id = 'demo-shop-${i + 1}';
+      // Peter owns two of the shops.
+      final business = i == 1 || i == 4 ? {'id': 'demo-business-0', 'name': 'Kamau Traders'} : null;
       final seen = status == 'pending' ? null : _now.subtract(Duration(seconds: status == 'down' ? 1260 : 25));
       final plan = i.isEven ? 'pro' : 'basic';
       final paid = switch (i) {
@@ -112,6 +134,7 @@ class DemoControl implements HttpClientAdapter {
         'id': id,
         'name': name,
         'contact': contact,
+        'business': business,
         'subscription': {
           'plan': plan,
           'overrides': <String, bool>{},
@@ -376,6 +399,7 @@ class DemoControl implements HttpClientAdapter {
           'created_at': _iso(DateTime.now()),
           'errors_24h': 0,
         };
+        _setBusiness(shop, body['business'] as String?);
         final code = _newCode(shop);
         _shops.add(shop);
         return _json(201, {'installation': _withLicense(shop), ...code});
@@ -415,7 +439,16 @@ class DemoControl implements HttpClientAdapter {
         s
           ..['name'] = body['name']
           ..['contact'] = body['contact'];
+        _setBusiness(s, body['business'] as String?);
         return _json(200, s);
+      case ('PATCH', ['businesses', final id]):
+        final name = (body['name'] as String? ?? '').trim();
+        if (name.isEmpty) return _err(400, 'name is required');
+        for (final s in _shops) {
+          final b = s['business'] as Map<String, dynamic>?;
+          if (b != null && b['id'] == id) s['business'] = {...b, 'name': name};
+        }
+        return _json(200, {'id': id, 'name': name});
       case ('DELETE', ['installations', final id]):
         _shops.removeWhere((s) => s['id'] == id);
         return ResponseBody.fromString('', 204);

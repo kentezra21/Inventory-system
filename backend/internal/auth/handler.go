@@ -15,10 +15,11 @@ type Handler struct {
 	store      *Store
 	tokens     *TokenService
 	refreshTTL time.Duration
+	joins      *joinLimiter
 }
 
 func NewHandler(store *Store, tokens *TokenService, refreshTTL time.Duration) *Handler {
-	return &Handler{store: store, tokens: tokens, refreshTTL: refreshTTL}
+	return &Handler{store: store, tokens: tokens, refreshTTL: refreshTTL, joins: newJoinLimiter()}
 }
 
 type tokenResponse struct {

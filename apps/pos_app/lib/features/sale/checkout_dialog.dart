@@ -36,6 +36,9 @@ class _CheckoutDialogState extends ConsumerState<_CheckoutDialog> {
   final _customerPhone = TextEditingController();
   final _customerName = TextEditingController();
   var _addCustomer = false;
+
+  /// On credit: what the customer pays now in cash; the rest is owed.
+  final _deposit = TextEditingController();
   var _mode = _DiscountMode.none;
   var _method = PaymentMethod.cash;
   bool _busy = false;
@@ -58,8 +61,14 @@ class _CheckoutDialogState extends ConsumerState<_CheckoutDialog> {
     _reference.dispose();
     _customerPhone.dispose();
     _customerName.dispose();
+    _deposit.dispose();
     super.dispose();
   }
+
+  bool get _credit => _method == PaymentMethod.credit;
+
+  /// On credit: paid now (cash), or null when the entry is invalid.
+  int? get _depositCents => _deposit.text.trim().isEmpty ? 0 : parseCents(_deposit.text);
 
   /// Discount in cents, or null when the entry is invalid.
   int? get _discountCents {
@@ -88,6 +97,14 @@ class _CheckoutDialogState extends ConsumerState<_CheckoutDialog> {
       if (t == null) return 'Enter the cash received, e.g. 500';
       if (t < _total) return 'Cash received is less than the total';
     }
+    if (_credit) {
+      final d = _depositCents;
+      if (d == null) return 'Enter what the customer pays now, e.g. 200, or leave it empty';
+      if (d >= _total) return 'That pays the whole sale; choose Cash instead';
+      if (_customerName.text.trim().isEmpty || _customerPhone.text.trim().isEmpty) {
+        return 'A sale on credit needs the customer’s name and phone number';
+      }
+    }
     return null;
   }
 
@@ -109,11 +126,17 @@ class _CheckoutDialogState extends ConsumerState<_CheckoutDialog> {
       discountCents: discount,
       createdAt: DateTime.now(),
       cashierId: user.id,
-      customerPhone: _addCustomer ? _customerPhone.text.trim() : '',
-      customerName: _addCustomer && _customerPhone.text.trim().isNotEmpty ? _customerName.text.trim() : '',
+      customerPhone: _addCustomer || _credit ? _customerPhone.text.trim() : '',
+      customerName: (_addCustomer || _credit) && _customerPhone.text.trim().isNotEmpty
+          ? _customerName.text.trim()
+          : '',
       items: [for (final l in widget.lines) SaleLineDraft.snapshot(l.product, l.qty.toDouble())],
       payments: [
-        if (_total > 0)
+        if (_credit) ...[
+          // Paid now in cash, and the rest owed.
+          if (_depositCents! > 0) Payment(method: PaymentMethod.cash, amountCents: _depositCents!),
+          if (_total > 0) Payment(method: PaymentMethod.credit, amountCents: _total - _depositCents!),
+        ] else if (_total > 0)
           Payment(
             method: _method,
             amountCents: _method == PaymentMethod.cash ? _tendered! : _total,
@@ -179,6 +202,13 @@ class _CheckoutDialogState extends ConsumerState<_CheckoutDialog> {
         ),
     ],
     changeCents: change,
+    customerName: draft.customerName,
+    customerPhone: draft.customerPhone,
+    creditCents: _owed(draft),
+    balanceCents: _owed(draft),
+    paymentStatus: _owed(draft) == 0
+        ? PaymentStatus.paid
+        : (_owed(draft) >= totals.totalCents ? PaymentStatus.unpaid : PaymentStatus.partial),
     stockAfter: [
       for (final l in widget.lines)
         if (l.product.trackStock)
@@ -189,6 +219,9 @@ class _CheckoutDialogState extends ConsumerState<_CheckoutDialog> {
           ),
     ],
   );
+
+  int _owed(SaleDraft d) =>
+      d.payments.where((p) => p.method == PaymentMethod.credit).fold(0, (sum, p) => sum + p.amountCents);
 
   Sale _copy(Sale s, {int? changeCents}) => Sale(
     id: s.id,
@@ -210,6 +243,13 @@ class _CheckoutDialogState extends ConsumerState<_CheckoutDialog> {
     changeCents: changeCents ?? s.changeCents,
     duplicate: s.duplicate,
     stockAfter: s.stockAfter,
+    customerName: s.customerName,
+    customerPhone: s.customerPhone,
+    creditCents: s.creditCents,
+    repaidCents: s.repaidCents,
+    balanceCents: s.balanceCents,
+    paymentStatus: s.paymentStatus,
+    creditPayments: s.creditPayments,
   );
 
   @override
@@ -317,6 +357,13 @@ class _CheckoutDialogState extends ConsumerState<_CheckoutDialog> {
                     label: const Text('Mobile'),
                     icon: narrow ? null : const Icon(Icons.phone_iphone),
                   ),
+                  // Pro: the customer pays later.
+                  if (ref.watch(licenseInfoProvider).has(Feature.creditSales))
+                    ButtonSegment(
+                      value: PaymentMethod.credit,
+                      label: const Text('Credit'),
+                      icon: narrow ? null : const Icon(Icons.schedule_outlined),
+                    ),
                 ],
                 selected: {_method},
                 onSelectionChanged: (s) => setState(() {
@@ -364,6 +411,34 @@ class _CheckoutDialogState extends ConsumerState<_CheckoutDialog> {
                     ),
                   ),
                 ],
+              ] else if (_credit) ...[
+                TextField(
+                  controller: _deposit,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  onChanged: (_) => setState(() {}),
+                  decoration: const InputDecoration(
+                    labelText: 'Paid now in cash (optional)',
+                    hintText: '0',
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  decoration: BoxDecoration(color: scheme.errorContainer, borderRadius: BorderRadius.circular(10)),
+                  child: Row(
+                    children: [
+                      Text('Owed on credit', style: TextStyle(color: scheme.onErrorContainer)),
+                      const Spacer(),
+                      Text(
+                        formatCents((_total - (_depositCents ?? 0)).clamp(0, _total)),
+                        style: theme.textTheme.titleLarge?.copyWith(
+                          color: scheme.onErrorContainer,
+                          fontFeatures: tabular,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ] else
                 TextField(
                   controller: _reference,
@@ -376,7 +451,8 @@ class _CheckoutDialogState extends ConsumerState<_CheckoutDialog> {
                 ),
               const SizedBox(height: 12),
               // An optional customer: for customer reports and finding their receipts later.
-              if (!_addCustomer)
+              // On credit the customer is needed: they owe the money.
+              if (!_addCustomer && !_credit)
                 Align(
                   alignment: Alignment.centerLeft,
                   child: TextButton.icon(
@@ -401,7 +477,7 @@ class _CheckoutDialogState extends ConsumerState<_CheckoutDialog> {
                       child: TextField(
                         controller: _customerName,
                         textCapitalization: TextCapitalization.words,
-                        decoration: const InputDecoration(labelText: 'Name (optional)'),
+                        decoration: InputDecoration(labelText: _credit ? 'Customer name' : 'Name (optional)'),
                       ),
                     ),
                   ],

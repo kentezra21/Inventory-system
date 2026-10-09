@@ -28,6 +28,7 @@ import (
 	"github.com/kentezra21/inventory-system/backend/internal/products"
 	"github.com/kentezra21/inventory-system/backend/internal/sales"
 	"github.com/kentezra21/inventory-system/backend/internal/settings"
+	"github.com/kentezra21/inventory-system/backend/internal/shifts"
 	"github.com/kentezra21/inventory-system/backend/internal/telemetry"
 	"github.com/kentezra21/inventory-system/backend/internal/webapps"
 )
@@ -51,7 +52,9 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, lic *entitl
 	inventoryH := inventory.NewHandler(inventoryStore).
 		WithExpiryCheck(func() bool { return lic.Has(license.FeatureExpiryTracking) })
 	salesH := sales.NewHandler(salesStore).
-		WithArchiveCheck(func() bool { return lic.Has(license.FeatureReceiptArchive) })
+		WithArchiveCheck(func() bool { return lic.Has(license.FeatureReceiptArchive) }).
+		WithCreditCheck(func() bool { return lic.Has(license.FeatureCreditSales) })
+	shiftsH := shifts.NewHandler(shifts.NewStore(pool))
 	insightsH := insights.NewHandler(insights.NewStore(pool))
 	pro := func(f license.Feature) func(http.Handler) http.Handler { return entitlement.RequireFeature(lic, f) }
 	settingsH := settings.NewHandler(settings.NewStore(pool))
@@ -110,6 +113,7 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, lic *entitl
 		r.Method(http.MethodGet, "/connect", webapps.Connect(port(cfg.Addr)))
 		r.Method(http.MethodPost, "/auth/login", h(authH.Login))
 		r.Method(http.MethodPost, "/auth/refresh", h(authH.Refresh))
+		r.Method(http.MethodPost, "/auth/join", h(authH.Join))
 
 		// The live dashboard feed. Browsers authenticate with a stream token
 		// in the URL, since EventSource can't send headers.
@@ -145,6 +149,11 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, lic *entitl
 			// Every till prints the shop's receipt header and footer.
 			r.Method(http.MethodGet, "/settings/receipt", h(settingsH.GetReceipt))
 
+			// Worker hours: everyone clocks themselves in and out.
+			r.With(pro(license.FeatureStaffHours)).Method(http.MethodGet, "/shifts/me", h(shiftsH.Me))
+			r.With(pro(license.FeatureStaffHours)).Method(http.MethodPost, "/shifts/clock-in", h(shiftsH.ClockIn))
+			r.With(pro(license.FeatureStaffHours)).Method(http.MethodPost, "/shifts/clock-out", h(shiftsH.ClockOut))
+
 			r.Group(func(r chi.Router) {
 				r.Use(auth.RequireRole(auth.RoleOwner, auth.RoleAdmin, auth.RoleManager, auth.RoleStockClerk))
 				r.Method(http.MethodPost, "/products", h(productH.Create))
@@ -153,9 +162,13 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, lic *entitl
 				r.Method(http.MethodDelete, "/products/{id}/barcodes/{code}", h(productH.RemoveBarcode))
 				// Stock entry: only while a manager has capture mode on, and only
 				// from devices the plan allows to scan.
-				r.With(inventory.RequireCaptureMode(inventoryStore), entitlement.RequireCaptureDevice(lic)).
-					Method(http.MethodPost, "/inventory/movements", h(inventoryH.Record))
 			})
+
+			// Stock entry: employees too, when a manager has given them Inventory
+			// access, and only while stock capture is on.
+			r.With(auth.RequireStockAccess(authStore), inventory.RequireCaptureMode(inventoryStore),
+				entitlement.RequireCaptureDevice(lic)).
+				Method(http.MethodPost, "/inventory/movements", h(inventoryH.Record))
 
 			// Selling roles. Cashiers only ever see their own sales.
 			r.Group(func(r chi.Router) {
@@ -167,6 +180,10 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, lic *entitl
 				r.Method(http.MethodGet, "/sales/summary", h(salesH.Summary))
 				r.Method(http.MethodGet, "/sales/{id}", h(salesH.Get))
 				r.Method(http.MethodPost, "/sales/{id}/copies", h(salesH.RecordCopy))
+				// Credit sales: customers pay off what they owe at the till.
+				r.With(pro(license.FeatureCreditSales)).Method(http.MethodGet, "/credit", h(salesH.Credit))
+				r.With(pro(license.FeatureCreditSales), unlocked).
+					Method(http.MethodPost, "/sales/{id}/credit-payments", h(salesH.RecordCreditPayment))
 
 				// Offline POS sync.
 				r.Method(http.MethodGet, "/sync/catalog", h(syncH.Catalog))
@@ -181,7 +198,13 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, lic *entitl
 				r.Method(http.MethodDelete, "/devices/{id}", h(licenseH.Release))
 				// Only managers turn stock capture on and off.
 				r.Method(http.MethodPut, "/inventory/capture-mode", h(inventoryH.SetCaptureMode))
-				r.Method(http.MethodPut, "/settings/receipt", h(settingsH.PutReceipt))
+				r.With(pro(license.FeatureCompanyInfo)).Method(http.MethodPut, "/settings/receipt", h(settingsH.PutReceipt))
+				r.With(pro(license.FeatureStaffHours)).Method(http.MethodGet, "/shifts", h(shiftsH.Report))
+				r.With(pro(license.FeatureStaffHours)).Method(http.MethodPost, "/shifts/{id}/end", h(shiftsH.End))
+				r.Method(http.MethodGet, "/staff", h(authH.Staff))
+				r.Method(http.MethodPatch, "/staff/{id}", h(authH.UpdateStaff))
+				r.Method(http.MethodPost, "/staff/invites", h(authH.CreateInvite))
+				r.Method(http.MethodDelete, "/staff/invites/{id}", h(authH.DeleteInvite))
 			})
 
 			// The manager dashboard: locked when the subscription lapses.
@@ -204,6 +227,7 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, lic *entitl
 					Method(http.MethodGet, "/reports/products/{id}/deliveries", h(insightsH.SellThrough))
 				r.With(pro(license.FeatureExpiryTracking)).Method(http.MethodGet, "/inventory/expiring", h(insightsH.Expiring))
 				r.With(pro(license.FeatureReceiptArchive)).Method(http.MethodGet, "/sales/{id}/copies", h(salesH.Copies))
+				r.With(pro(license.FeaturePeriodReports)).Method(http.MethodGet, "/reports/period", h(salesH.Period))
 			})
 		})
 	})

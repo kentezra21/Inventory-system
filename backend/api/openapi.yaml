@@ -68,6 +68,38 @@ paths:
               schema: { $ref: "#/components/schemas/TokenResponse" }
         "401": { $ref: "#/components/responses/Error" }
 
+  /api/v1/auth/join:
+    post:
+      summary: An employee creates their account with a join code from a manager, and is signed in
+      tags: [auth]
+      security: []
+      description: |
+        The account is an employee (`cashier`): it sells at the till. Whether it may also use the
+        Inventory app comes from the code. Codes work once, for 7 days; 8 wrong codes from one
+        address in 15 minutes answer 429 until the window passes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, name, email, password]
+              properties:
+                code: { type: string, example: K7QM-4XPT, description: "Spaces, dashes and case are ignored" }
+                name: { type: string }
+                email: { type: string }
+                password: { type: string, minLength: 8 }
+      responses:
+        "200":
+          description: Account created; tokens issued
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TokenResponse" }
+        "400": { description: "`invalid_code` (wrong or used code), or a missing field" }
+        "409": { description: The email already has an account }
+        "410": { description: "`code_expired`" }
+        "429": { description: "`rate_limited`" }
+
   /api/v1/me:
     get:
       summary: Current user
@@ -177,7 +209,7 @@ paths:
       responses:
         "200": { description: Receipt settings, content: { application/json: { schema: { $ref: "#/components/schemas/ReceiptSettings" } } } }
     put:
-      summary: Set the receipt header and footer (owner, admin, manager)
+      summary: Set the company information and receipt footer (Pro; owner, admin, manager)
       tags: [settings]
       requestBody:
         required: true
@@ -185,6 +217,80 @@ paths:
       responses:
         "200": { description: Saved, trimmed, content: { application/json: { schema: { $ref: "#/components/schemas/ReceiptSettings" } } } }
         "400": { description: A field is too long, or a one-line field has a line break }
+
+  /api/v1/staff:
+    get:
+      summary: Everyone's accounts and the join codes not used yet (owner, admin, manager)
+      tags: [staff]
+      responses:
+        "200":
+          description: Staff, managers first, and open join codes
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  staff: { type: array, items: { $ref: "#/components/schemas/User" } }
+                  invites: { type: array, items: { $ref: "#/components/schemas/StaffInvite" } }
+
+  /api/v1/staff/{id}:
+    patch:
+      summary: Give an employee Inventory access, or disable or enable them (owner, admin, manager)
+      tags: [staff]
+      description: |
+        Managers change employees (`cashier`, `stock_clerk`); the owner and admins also disable
+        or enable managers (403 `forbidden` otherwise). Nobody changes their own account here.
+        Disabling signs the person out everywhere. With Inventory access an employee may enter stock
+        (`POST /inventory/movements`, still only while capture mode is on); without it that
+        answers 403 `no_inventory_access`.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                inventory_access: { type: boolean }
+                active: { type: boolean }
+      responses:
+        "200": { description: The employee, content: { application/json: { schema: { $ref: "#/components/schemas/User" } } } }
+        "404": { description: No employee with that id }
+
+  /api/v1/staff/invites:
+    post:
+      summary: A new join code for one employee, or a manager (managers only by the owner or an admin)
+      tags: [staff]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                role: { type: string, enum: [cashier, manager], default: cashier, description: "The account the code makes; manager needs the owner or an admin (403 otherwise)" }
+                inventory_access: { type: boolean, description: "Whether the new employee may use the Inventory app (ignored for managers)" }
+      responses:
+        "201":
+          description: The code (shown only now) and its listing
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code: { type: string, example: K7QM-4XPT }
+                  invite: { $ref: "#/components/schemas/StaffInvite" }
+
+  /api/v1/staff/invites/{id}:
+    delete:
+      summary: Cancel a join code not used yet (owner, admin, manager)
+      tags: [staff]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "204": { description: Cancelled }
+        "404": { description: No unused code with that id }
 
   /api/v1/inventory/expiring:
     get:
@@ -216,6 +322,100 @@ paths:
                         price_cents: { type: integer }
                         cost_cents: { type: integer }
         "403": { description: "Not in the plan (`plan_feature`)" }
+
+  /api/v1/credit:
+    get:
+      summary: Sales made on credit, with what is still owed (Pro; selling roles)
+      tags: [credit]
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [open, unpaid, partial, paid, all], default: open } }
+        - { name: q, in: query, schema: { type: string }, description: "Receipt number, customer name or phone" }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+      responses:
+        "200": { description: "items: Sale headers; totals: outstanding_cents, open_sales, customers" }
+        "403": { description: "Not in the plan (`plan_feature`)" }
+
+  /api/v1/sales/{id}/credit-payments:
+    post:
+      summary: A customer pays off some or all of a credit sale (Pro; selling roles)
+      tags: [credit]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [method, amount_cents]
+              properties:
+                method: { type: string, enum: [cash, card, mobile, other] }
+                amount_cents: { type: integer, minimum: 1 }
+                reference: { type: string, maxLength: 100 }
+      responses:
+        "201": { description: "The sale with its new balance and payment_status" }
+        "400": { description: "More than is owed (`more_than_owed`), or not a credit sale" }
+        "409": { description: "Already paid in full (`already_paid`)" }
+
+  /api/v1/reports/period:
+    get:
+      summary: A weekly or monthly report (Pro; owner, admin, manager)
+      tags: [reports]
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date-time } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date-time } }
+        - { $ref: "#/components/parameters/UtcOffset" }
+      responses:
+        "200": { description: "from, to, summary (SalesSummary with cost), days[] (every day, zero-filled), top_products[], by_cashier[], credit {given_cents, collected_cents, outstanding_cents, open_sales}" }
+        "403": { description: "Not in the plan (`plan_feature`)" }
+
+  /api/v1/shifts/me:
+    get:
+      summary: "The caller's open shift, or null (Pro: worker hours)"
+      tags: [hours]
+      responses:
+        "200": { description: "{shift: Shift | null}" }
+
+  /api/v1/shifts/clock-in:
+    post:
+      summary: Clock in (Pro)
+      tags: [hours]
+      responses:
+        "201": { description: "{shift}" }
+        "409": { description: "Already clocked in (`already_clocked_in`)" }
+
+  /api/v1/shifts/clock-out:
+    post:
+      summary: Clock out (Pro)
+      tags: [hours]
+      responses:
+        "200": { description: "{shift}" }
+        "409": { description: "Not clocked in (`not_clocked_in`)" }
+
+  /api/v1/shifts:
+    get:
+      summary: Hours per person and the shifts in a period (Pro; owner, admin, manager)
+      tags: [hours]
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date-time }, description: "Default: 7 days ago" }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+      responses:
+        "200": { description: "people[] {user_id, name, role, seconds, shifts, on_shift}, shifts[] {id, user_id, user_name, started_at, ended_at, ended_by, seconds}. Only the part of a shift inside the period counts." }
+
+  /api/v1/shifts/{id}/end:
+    post:
+      summary: Clock out a shift someone forgot to end (Pro; owner, admin, manager)
+      tags: [hours]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, properties: { at: { type: string, format: date-time, description: "Default: now" } } }
+      responses:
+        "200": { description: "{shift}" }
+        "404": { description: "No open shift with that id" }
 
   /api/v1/reports/staff:
     get:
@@ -912,6 +1112,8 @@ components:
         shop_name: { type: string, maxLength: 60 }
         address: { type: string, maxLength: 200, description: May span lines }
         phone: { type: string, maxLength: 40 }
+        email: { type: string, maxLength: 80 }
+        website: { type: string, maxLength: 80 }
         tax_pin: { type: string, maxLength: 20, description: KRA PIN }
         footer: { type: string, maxLength: 300, description: May span lines; empty prints a thank-you }
     CaptureMode:
@@ -963,7 +1165,19 @@ components:
         name: { type: string }
         role: { $ref: "#/components/schemas/Role" }
         active: { type: boolean }
+        inventory_access: { type: boolean, description: "An employee a manager allows to use the Inventory app for stock taking" }
         created_at: { type: string, format: date-time }
+
+    StaffInvite:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        hint: { type: string, description: "Last group of the code, to tell codes apart" }
+        role: { type: string, enum: [cashier, manager] }
+        inventory_access: { type: boolean }
+        created_by: { type: string }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
 
     TokenResponse:
       type: object
@@ -1107,7 +1321,10 @@ components:
             type: object
             required: [method, amount_cents]
             properties:
-              method: { type: string, enum: [cash, card, mobile, other] }
+              method:
+                type: string
+                enum: [cash, card, mobile, other, credit]
+                description: "credit: owed by the customer (Pro; needs customer_name and customer_phone)"
               amount_cents: { type: integer, minimum: 1, description: "For cash: what the customer handed over" }
               reference: { type: string, maxLength: 100 }
 
@@ -1144,6 +1361,22 @@ components:
           items:
             type: object
             properties: { method: { type: string }, amount_cents: { type: integer }, reference: { type: string } }
+        credit_cents: { type: integer, description: "Owed on credit when the sale was made" }
+        repaid_cents: { type: integer, description: "Paid off since" }
+        balance_cents: { type: integer, description: "Still owed" }
+        payment_status: { type: string, enum: [paid, partial, unpaid] }
+        credit_payments:
+          type: array
+          description: "One sale only: money received later, oldest first"
+          items:
+            type: object
+            properties:
+              id: { type: string, format: uuid }
+              method: { type: string, enum: [cash, card, mobile, other] }
+              amount_cents: { type: integer }
+              reference: { type: string }
+              received_by: { type: string }
+              created_at: { type: string, format: date-time }
         change_cents: { type: integer, description: "Create only" }
         duplicate: { type: boolean, description: "Create only: true when already recorded" }
         stock_after:

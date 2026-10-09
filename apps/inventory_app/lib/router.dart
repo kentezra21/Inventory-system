@@ -31,6 +31,8 @@ final routerProvider = Provider<GoRouter>((ref) {
       if (session == null) return loc == '/login' ? null : '/login';
       if (loc == '/login' || loc == '/splash') return homeFor(session.user.role);
       if ((loc == '/dashboard' || loc == '/insights') && !session.user.role.canViewDashboard) return '/scan';
+      // Employees only scan and count stock.
+      if (session.user.isEmployee && loc != '/scan' && loc != '/stock') return '/scan';
       return null;
     },
     routes: [

@@ -4,7 +4,36 @@ import 'product.dart';
 
 part 'sale.g.dart';
 
-enum PaymentMethod { cash, card, mobile, other }
+/// [credit]: the customer owes it and pays it off later (Pro).
+enum PaymentMethod { cash, card, mobile, other, credit }
+
+/// How much of a sale has been paid: [unpaid] while all of it is owed on
+/// credit, [partial] while some is, [paid] once nothing is.
+enum PaymentStatus { paid, partial, unpaid }
+
+/// Money received later against a sale made on credit.
+@JsonSerializable(fieldRename: FieldRename.snake, createToJson: false)
+class CreditPayment {
+  const CreditPayment({
+    required this.id,
+    required this.method,
+    required this.amountCents,
+    required this.createdAt,
+    this.reference = '',
+    this.receivedBy = '',
+  });
+
+  factory CreditPayment.fromJson(Map<String, dynamic> json) => _$CreditPaymentFromJson(json);
+
+  final String id;
+  final PaymentMethod method;
+  final int amountCents;
+  @JsonKey(defaultValue: '')
+  final String reference;
+  @JsonKey(defaultValue: '')
+  final String receivedBy;
+  final DateTime createdAt;
+}
 
 @JsonSerializable(fieldRename: FieldRename.snake)
 class SaleItem {
@@ -83,6 +112,11 @@ class Sale {
     this.stockAfter = const [],
     this.customerName = '',
     this.customerPhone = '',
+    this.creditCents = 0,
+    this.repaidCents = 0,
+    this.balanceCents = 0,
+    this.paymentStatus = PaymentStatus.paid,
+    this.creditPayments = const [],
   });
 
   factory Sale.fromJson(Map<String, dynamic> json) => _$SaleFromJson(json);
@@ -128,6 +162,24 @@ class Sale {
   final String customerName;
   @JsonKey(defaultValue: '')
   final String customerPhone;
+
+  /// What was owed on credit when the sale was made, what has been paid off
+  /// since, and what's still owed.
+  @JsonKey(defaultValue: 0)
+  final int creditCents;
+  @JsonKey(defaultValue: 0)
+  final int repaidCents;
+  @JsonKey(defaultValue: 0)
+  final int balanceCents;
+  @JsonKey(unknownEnumValue: PaymentStatus.paid, defaultValue: PaymentStatus.paid)
+  final PaymentStatus paymentStatus;
+
+  /// Money received since, oldest first (only on one sale).
+  @JsonKey(defaultValue: [])
+  final List<CreditPayment> creditPayments;
+
+  /// True when any of the sale was on credit.
+  bool get onCredit => creditCents > 0;
 
   int get grossCents => totalCents + discountCents;
 

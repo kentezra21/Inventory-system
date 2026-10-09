@@ -88,7 +88,7 @@ void main() {
       expect(text, contains('Mama Njeri'));
       expect(text, contains('Moi Avenue'));
       expect(text, contains('Tel: 0712 345 678'));
-      expect(text, contains('PIN: P051234567X'));
+      expect(text, contains('Tax no: P051234567X'));
       expect(text, contains('SALES RECEIPT #42'));
       expect(text, contains('Served by: Grace W.'));
       expect(text, contains('  2 x 100.00'));

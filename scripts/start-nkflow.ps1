@@ -103,7 +103,7 @@ foreach ($app in $apps) {
         }
         Step "Building the $($app.Name) app (a few minutes the first time)"
         Push-Location $app.Dir
-        $code = Run 'flutter' @('build', 'web', '--release', '--no-tree-shake-icons')
+        $code = Run 'flutter' @('build', 'web', '--release', '--no-tree-shake-icons', '--no-web-resources-cdn')
         Pop-Location
         if ($code -ne 0) { Fail "building the $($app.Name) app failed (see above)." }
     } else {

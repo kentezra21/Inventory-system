@@ -38,6 +38,8 @@ void main() {
     final container = ProviderContainer(
       overrides: [
         tokenStorageProvider.overrideWithValue(InMemoryTokenStorage()),
+        savedShopsStorageProvider.overrideWithValue(InMemoryTokenStorage()),
+        serverAddressStorageProvider.overrideWithValue(InMemoryTokenStorage()),
         systemNotifierProvider.overrideWithValue(notifications),
         // A scripted stream: the real one holds timers open past the test.
         eventsApiProvider.overrideWithValue(events),
@@ -396,14 +398,24 @@ void main() {
       final c = await pumpApp(tester, size);
       await signIn(tester, c, 'owner@shop.com');
       await visit(tester, c, '/insights');
+      expect(find.text('Weekly'), findsOneWidget, reason: 'reports come first');
+      await tester.ensureVisible(find.widgetWithText(Tab, 'Staff'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(Tab, 'Staff'));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await tester.pumpAndSettle();
       expect(find.text('Staff performance'), findsOneWidget);
       expect(find.text('Revenue by employee'), findsOneWidget);
       for (final (tab, heading) in [
+        ('Credit', 'Owed by customers'),
+        ('Hours', 'This week'),
         ('Customers', 'Customers'),
         ('Products', 'Products'),
         ('Expiring', 'Expiring stock'),
         ('Receipts', 'Receipts'),
       ]) {
+        await tester.ensureVisible(find.widgetWithText(Tab, tab));
+        await tester.pumpAndSettle();
         await tester.tap(find.widgetWithText(Tab, tab));
         await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
         await tester.pumpAndSettle();
@@ -416,6 +428,9 @@ void main() {
     final c = await pumpApp(tester, const Size(1440, 1000));
     await signIn(tester, c, 'owner@shop.com');
     await visit(tester, c, '/insights');
+    await tester.tap(find.widgetWithText(Tab, 'Staff'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Grace (Cashier)').first);
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
     await tester.pumpAndSettle();
@@ -435,6 +450,81 @@ void main() {
     expect(find.textContaining('batch'), findsOneWidget, reason: 'demo milk and bread carry expiry dates');
   });
 
+  Future<void> openTab(WidgetTester tester, String tab) async {
+    await tester.ensureVisible(find.widgetWithText(Tab, tab));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(Tab, tab));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('a manager records what a customer pays off on credit', (tester) async {
+    final c = await pumpApp(tester, const Size(1440, 1000));
+    await signIn(tester, c, 'manager@shop.com');
+    await visit(tester, c, '/insights');
+    await openTab(tester, 'Credit');
+    expect(find.text('Kamau'), findsOneWidget);
+    expect(find.text('Unpaid'), findsWidgets);
+    expect(find.text('Partly paid'), findsWidgets, reason: 'Achieng has paid some back');
+
+    await tester.tap(find.text('Kamau'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+    await tester.pumpAndSettle();
+    expect(find.text('Balance due'), findsOneWidget);
+    await tester.tap(find.text('Record payment'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Amount paid'), '10');
+    await tester.tap(find.text('Mobile'));
+    await tester.tap(find.text('Save payment'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+    await tester.pumpAndSettle();
+    expect(find.text('Partly paid'), findsWidgets);
+    expect(find.textContaining('Paid ', findRichText: true), findsWidgets);
+  });
+
+  testWidgets('worker hours: clock in, and the manager sees who is on shift', (tester) async {
+    final c = await pumpApp(tester, const Size(1440, 1000));
+    await signIn(tester, c, 'manager@shop.com');
+    await visit(tester, c, '/insights');
+    await openTab(tester, 'Hours');
+    expect(find.text('No hours yet'), findsOneWidget);
+    await tester.tap(find.text('Clock in').first);
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('On shift'), findsWidgets);
+    expect(demo.shifts.single['ended_at'], isNull);
+  });
+
+  testWidgets('weekly and monthly reports', (tester) async {
+    final c = await pumpApp(tester, const Size(1440, 1000));
+    await signIn(tester, c, 'owner@shop.com');
+    await visit(tester, c, '/insights');
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+    await tester.pumpAndSettle();
+    expect(find.text('Day by day'), findsOneWidget);
+    expect(find.text('Download PDF'), findsOneWidget);
+    await tester.tap(find.byTooltip('Earlier'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Mon '), findsWidgets, reason: 'a full week, day by day');
+    await tester.tap(find.text('Monthly'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+    await tester.pumpAndSettle();
+    expect(find.text('Best sellers'), findsOneWidget);
+  });
+
+  testWidgets('Basic: company information is a Pro feature', (tester) async {
+    final c = await pumpApp(tester, const Size(1440, 1000), plan: 'basic');
+    await signIn(tester, c, 'manager@shop.com');
+    await visit(tester, c, '/dashboard');
+    await tester.tap(find.byTooltip('Shop settings'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Company information'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+    await tester.pumpAndSettle();
+    expect(find.text('Pay more to unlock'), findsOneWidget);
+  });
+
   testWidgets('Basic: Pro insights are locked with "pay more to unlock"', (tester) async {
     final c = await pumpApp(tester, const Size(1440, 900), plan: 'basic');
     await signIn(tester, c, 'manager@shop.com');
@@ -442,7 +532,7 @@ void main() {
     expect(find.text('Pay more to unlock'), findsOneWidget);
     await tester.tap(find.text('Pay more to unlock'));
     await tester.pumpAndSettle();
-    expect(find.text('Staff & customer performance is part of NK Flow Pro.'), findsOneWidget);
+    expect(find.text('Weekly & monthly reports is part of NK Flow Pro.'), findsOneWidget);
     await tester.tap(find.text('OK'));
     await tester.pumpAndSettle();
 
@@ -505,33 +595,35 @@ void main() {
       await visit(tester, c, '/dashboard');
       await tester.tap(find.byTooltip(name == 'phone' ? 'Account' : 'Shop settings'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Receipt details'));
+      await tester.tap(find.text('Company information'));
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
       await tester.pumpAndSettle();
-      expect(find.widgetWithText(TextField, 'Shop name'), findsOneWidget);
+      expect(find.widgetWithText(TextField, 'Company name'), findsOneWidget);
       expect(find.text('Mama Njeri Supermarket'), findsWidgets, reason: 'loaded from the server');
 
-      await tester.enterText(find.widgetWithText(TextField, 'Shop name'), 'Duka Bora');
-      await tester.enterText(find.widgetWithText(TextField, 'KRA PIN'), 'P000111222Z');
+      await tester.enterText(find.widgetWithText(TextField, 'Company name'), 'Duka Bora');
+      await tester.enterText(find.widgetWithText(TextField, 'Tax / VAT number'), 'P000111222Z');
       await tester.pumpAndSettle();
       if (name == 'phone') {
         await tester.scrollUntilVisible(
-          find.text('PIN: P000111222Z'),
+          find.text('Tax no: P000111222Z'),
           200,
           scrollable: find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable)).first,
         );
       }
-      expect(find.text('PIN: P000111222Z'), findsOneWidget, reason: 'the preview follows the form');
+      expect(find.text('Tax no: P000111222Z'), findsOneWidget, reason: 'the preview follows the form');
 
       await tester.scrollUntilVisible(
         find.text('Save'),
         name == 'phone' ? -200 : 200,
         scrollable: find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable)).first,
       );
+      await tester.ensureVisible(find.text('Save'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Save'));
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
       await tester.pumpAndSettle();
-      expect(find.textContaining('Receipt details saved'), findsOneWidget);
+      expect(find.textContaining('Company information saved'), findsOneWidget);
       final saved = await tester.runAsync(() => c.read(settingsApiProvider).receipt());
       expect(saved!.shopName, 'Duka Bora');
       expect(saved.taxPin, 'P000111222Z');
@@ -561,7 +653,7 @@ void main() {
     await tester.tap(find.byTooltip('Account'));
     await tester.pumpAndSettle();
     expect(find.text('Sign out'), findsOneWidget);
-    expect(find.text('Receipt details'), findsNothing);
+    expect(find.text('Company information'), findsNothing);
   });
 
   testWidgets('clerks are not sent stock alerts', (tester) async {
@@ -570,6 +662,125 @@ void main() {
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
     await tester.pumpAndSettle();
     expect(notifications.shown, isEmpty);
+  });
+
+  Future<void> checkAgain(WidgetTester tester) async {
+    await tester.tap(find.text('Check again'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('employees only get Inventory when allowed, and only while stock capture is on', (tester) async {
+    final c = await pumpApp(tester, const Size(1440, 900), plan: 'pro');
+    demo.captureDevices[c.read(deviceIdentityProvider).id] = 'Test PC';
+    await signIn(tester, c, 'cashier@shop.com');
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+    await tester.pumpAndSettle();
+    expect(find.text('Your account is for the till'), findsOneWidget);
+    expect(find.text('Scan'), findsNothing);
+
+    // The manager turns on Inventory: stock capture is still off.
+    demo.inventoryAccess['demo-cashier'] = true;
+    await checkAgain(tester);
+    expect(find.text('Stock taking is off'), findsOneWidget);
+
+    // Capture on: scan and stock only, without costs or product pages.
+    demo.captureOn = true;
+    await checkAgain(tester);
+    expect(find.text('Scan'), findsOneWidget);
+    expect(find.text('Stock'), findsWidgets);
+    expect(find.text('Products'), findsNothing);
+    expect(find.text('Dashboard'), findsNothing);
+    await visit(tester, c, '/products');
+    expect(c.read(routerProvider).state.matchedLocation, '/scan');
+
+    await tester.enterText(find.byType(TextField).first, DemoBackend.sampleBarcodes.first);
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await tester.pumpAndSettle();
+    expect(find.text('Fresh Milk 500ml'), findsOneWidget);
+    expect(find.text('Count stock'), findsOneWidget);
+    expect(find.text('Open product'), findsNothing);
+    expect(find.text('Cost'), findsNothing);
+
+    await tester.tap(find.text('Count stock'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(TextField, 'Counted on the shelf'), findsOneWidget, reason: 'the count dialog opens');
+  });
+
+  for (final (name, size) in [('desktop', const Size(1440, 900)), ('phone', const Size(390, 844))]) {
+    testWidgets('a manager adds an employee and gives them Inventory on $name', (tester) async {
+      final c = await pumpApp(tester, size);
+      await signIn(tester, c, 'manager@shop.com');
+      await visit(tester, c, '/dashboard');
+      await tester.tap(find.byTooltip(size.width >= 900 ? 'Shop settings' : 'Account'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Staff'));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await tester.pumpAndSettle();
+      expect(find.text('Grace (Cashier)'), findsOneWidget);
+      expect(find.text('Amina (Manager)'), findsOneWidget);
+
+      await tester.tap(find.text('Add employee'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Can help with stock taking'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Get join code'));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await tester.pumpAndSettle();
+      expect(find.textContaining(RegExp(r'^[3-9A-Y]{4}-[3-9A-Y]{4}$')), findsOneWidget);
+      await tester.tap(find.text('Done'));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await tester.pumpAndSettle();
+      expect(find.text('JOIN CODES NOT USED YET'), findsOneWidget);
+      expect(find.textContaining('Till and Inventory'), findsOneWidget);
+
+      await tester.tap(find.byType(Switch));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await tester.pumpAndSettle();
+      expect(demo.inventoryAccess['demo-cashier'], isTrue);
+    });
+  }
+
+  testWidgets('the owner adds a manager; a manager cannot', (tester) async {
+    final c = await pumpApp(tester, const Size(1440, 900));
+    await signIn(tester, c, 'owner@shop.com');
+    await visit(tester, c, '/dashboard');
+    await tester.tap(find.byTooltip('Shop settings'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Staff'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add staff'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Manager'));
+    await tester.pumpAndSettle();
+    expect(find.text('Can help with stock taking'), findsNothing);
+    await tester.tap(find.text('Get join code'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('new manager'), findsOneWidget);
+    await tester.tap(find.text('Done'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+    await tester.pumpAndSettle();
+    expect(find.textContaining(RegExp(r'^Manager · works until')), findsOneWidget);
+
+    // A manager only adds employees.
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await c.read(authControllerProvider.notifier).logout();
+    await tester.pumpAndSettle();
+    await signIn(tester, c, 'manager@shop.com');
+    await visit(tester, c, '/dashboard');
+    await tester.tap(find.byTooltip('Shop settings'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Staff'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add employee'));
+    await tester.pumpAndSettle();
+    expect(find.text('Manager'), findsNothing);
   });
 }
 

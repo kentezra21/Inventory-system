@@ -75,12 +75,22 @@ class DemoBackend implements HttpClientAdapter {
     'shop_name': 'Mama Njeri Supermarket',
     'address': 'Moi Avenue, Nairobi',
     'phone': '0712 345 678',
+    'email': 'hello@mamanjeri.co.ke',
+    'website': '',
     'tax_pin': 'P051234567X',
     'footer': 'Goods once sold are not returnable',
   };
 
+  /// Inventory access a manager gave employees: user id → on.
+  final inventoryAccess = <String, bool>{'demo-cashier': false};
+  final _activeStaff = <String, bool>{};
+  final _invites = <Map<String, dynamic>>[];
+
   /// Receipt copies opened: sale id → entries.
   final _copies = <String, List<Map<String, dynamic>>>{};
+
+  /// Worker hours: every shift, oldest first (started_at/ended_at as DateTime).
+  final shifts = <Map<String, dynamic>>[];
 
   bool get _pro => plan != 'basic';
 
@@ -126,6 +136,17 @@ class DemoBackend implements HttpClientAdapter {
 
     if (method == 'POST' && path == '/auth/login') return _login(body['email']?.toString() ?? '');
     if (method == 'POST' && path == '/auth/refresh') return _session(_roleFromToken(body['refresh_token']));
+    if (method == 'POST' && path == '/auth/join') {
+      final code = (body['code'] ?? '').toString().toUpperCase().replaceAll(RegExp('[^A-Z0-9]'), '');
+      if (code.length != 8 || code == 'AAAAAAAA') {
+        return _error(
+          400,
+          'invalid_code',
+          'That join code isn’t right, or has been used. Ask your manager for a new one.',
+        );
+      }
+      return _session('cashier');
+    }
 
     final role = _roleFromToken(options.headers['Authorization']?.toString().replaceFirst('Bearer ', ''));
     if (role == null) return _error(401, 'unauthorized', 'missing or invalid token');
@@ -212,11 +233,17 @@ class DemoBackend implements HttpClientAdapter {
         'port': '8080',
       });
     }
+    if (path == '/staff' || path.startsWith('/staff/')) {
+      if (role != 'owner' && role != 'admin' && role != 'manager') return _forbidden();
+      return _staffAdmin(method, segments, body, role);
+    }
     if (path == '/settings/receipt') {
       if (method == 'PUT') {
         if (role != 'owner' && role != 'admin' && role != 'manager') return _forbidden();
+        if (!_pro) return _proOnly('Company information');
         _receipt = {
-          for (final k in ['shop_name', 'address', 'phone', 'tax_pin', 'footer']) k: (body[k] ?? '').toString().trim(),
+          for (final k in ['shop_name', 'address', 'phone', 'email', 'website', 'tax_pin', 'footer'])
+            k: (body[k] ?? '').toString().trim(),
         };
       }
       return _json(200, _receipt);
@@ -247,7 +274,13 @@ class DemoBackend implements HttpClientAdapter {
     if (path == '/inventory/movements') {
       if (method == 'GET') return _history(options.uri.queryParameters);
       if (method == 'POST') {
-        if (role == 'cashier') return _forbidden();
+        if (role == 'cashier' && !(inventoryAccess['demo-cashier'] ?? false)) {
+          return _error(
+            403,
+            'no_inventory_access',
+            'Your account is for the till. Ask a manager to give you Inventory access.',
+          );
+        }
         if (!captureOn) {
           return _error(
             403,
@@ -261,6 +294,15 @@ class DemoBackend implements HttpClientAdapter {
       }
     }
 
+    if (path == '/credit' && method == 'GET') {
+      if (role == 'stock_clerk') return _forbidden();
+      if (!_pro) return _proOnly('Credit sales');
+      return _creditList(options.uri.queryParameters);
+    }
+    if (segments.firstOrNull == 'shifts') {
+      if (!_pro) return _proOnly('Worker hours');
+      return _shifts(method, segments, options.uri.queryParameters, body, role);
+    }
     if (segments.isNotEmpty && segments.first == 'sales') {
       if (role == 'stock_clerk') return _forbidden();
       final q = options.uri.queryParameters;
@@ -293,6 +335,9 @@ class DemoBackend implements HttpClientAdapter {
                 _saleJson(x, withLines: false),
             ],
           });
+        case ('POST', 3) when segments[2] == 'credit-payments':
+          if (!_pro) return _proOnly('Credit sales');
+          return _payCredit(segments[1], body, role);
         case ('POST', 3) when segments[2] == 'copies':
           final x = _sales.where((x) => x['id'] == segments[1]);
           if (x.isEmpty) return _error(404, 'not_found', 'sale not found');
@@ -345,6 +390,9 @@ class DemoBackend implements HttpClientAdapter {
           return _top(_salesIn(q, null), int.tryParse(q['limit'] ?? '') ?? 10);
         case 'stock-value':
           return _stockValue();
+        case 'period':
+          if (!_pro) return _proOnly('Weekly & monthly reports');
+          return _period(q, offset);
         case 'forecast':
           return _forecast(int.tryParse(q['days'] ?? '') ?? 28, int.tryParse(q['cover'] ?? '') ?? 14);
         case 'staff':
@@ -434,9 +482,57 @@ class DemoBackend implements HttpClientAdapter {
       _ => 'Demo Owner',
     },
     'role': role,
-    'active': true,
+    'active': _activeStaff['demo-$role'] ?? true,
     'created_at': '2026-01-01T00:00:00Z',
+    'inventory_access': inventoryAccess['demo-$role'] ?? false,
   };
+
+  // Staff -------------------------------------------------------------------
+
+  ResponseBody _staffAdmin(String method, List<String> segments, Map<String, dynamic> body, String by) {
+    final owner = by == 'owner' || by == 'admin';
+    if (method == 'GET' && segments.length == 1) {
+      return _json(200, {
+        'staff': [
+          for (final r in ['owner', 'manager', 'stock_clerk', 'cashier']) _user(r),
+        ],
+        'invites': _invites,
+      });
+    }
+    if (method == 'POST' && segments.length == 2 && segments[1] == 'invites') {
+      final manager = body['role'] == 'manager';
+      if (manager && !owner) return _error(403, 'forbidden', 'Only the owner can add managers.');
+      const alphabet = '346789ABCDEFGHJKMNPQRTUVWXY';
+      final raw = List.generate(8, (_) => alphabet[_rng.nextInt(alphabet.length)]).join();
+      final code = '${raw.substring(0, 4)}-${raw.substring(4)}';
+      final invite = {
+        'id': 'demo-invite-${_nextId++}',
+        'hint': raw.substring(4),
+        'role': manager ? 'manager' : 'cashier',
+        'inventory_access': !manager && body['inventory_access'] == true,
+        'created_by': 'Demo Owner',
+        'created_at': DateTime.now().toUtc().toIso8601String(),
+        'expires_at': DateTime.now().add(const Duration(days: 7)).toUtc().toIso8601String(),
+      };
+      _invites.insert(0, invite);
+      return _json(201, {'code': code, 'invite': invite});
+    }
+    if (method == 'DELETE' && segments.length == 3 && segments[1] == 'invites') {
+      _invites.removeWhere((i) => i['id'] == segments[2]);
+      return ResponseBody.fromString('', 204);
+    }
+    if (method == 'PATCH' && segments.length == 2) {
+      final id = segments[1];
+      final role = id.replaceFirst('demo-', '');
+      final allowed = role == 'cashier' || role == 'stock_clerk' || (role == 'manager' && owner);
+      if (role == by) return _error(400, 'bad_request', 'You can’t change your own account here.');
+      if (!allowed) return _error(403, 'forbidden', 'Only the owner can change a manager’s account.');
+      if (body['inventory_access'] is bool && role == 'cashier') inventoryAccess[id] = body['inventory_access'] as bool;
+      if (body['active'] is bool) _activeStaff[id] = body['active'] as bool;
+      return _json(200, _user(role));
+    }
+    return _error(404, 'not_found', 'not found');
+  }
 
   // Products ----------------------------------------------------------------
 
@@ -761,6 +857,36 @@ class DemoBackend implements HttpClientAdapter {
         );
       }
     }
+    // Two regulars bought on credit: Achieng has paid part of hers back.
+    for (final (i, (name, phone, repaid)) in [('Achieng', '0733000333', 30000), ('Kamau', '0711000444', 0)].indexed) {
+      final lines = [for (final p in products.take(2 + i)) _line(p, 2)];
+      final total = lines.fold<int>(0, (a, l) => a + (l['line_total_cents'] as int));
+      final at = DateTime(today.year, today.month, today.day).subtract(Duration(days: 5 - i * 2, hours: -11));
+      final sale = _storeSale(
+        clientId: 'seed-credit-$i',
+        lines: lines,
+        discount: 0,
+        payments: [
+          {'method': 'credit', 'amount_cents': total, 'reference': ''},
+        ],
+        role: 'cashier',
+        at: at.toUtc(),
+        customerName: name,
+        customerPhone: phone,
+      );
+      if (repaid > 0) {
+        sale['credit_payments'] = [
+          {
+            'id': 'demo-cp-seed-$i',
+            'method': 'mobile',
+            'amount_cents': min(repaid, total - 100),
+            'reference': '',
+            'received_by': 'Grace',
+            'created_at': at.add(const Duration(days: 2)).toUtc().toIso8601String(),
+          },
+        ];
+      }
+    }
   }
 
   Map<String, dynamic> _line(Map<String, dynamic> p, double qty) => {
@@ -819,12 +945,224 @@ class DemoBackend implements HttpClientAdapter {
     return sale;
   }
 
-  Map<String, dynamic> _saleJson(Map<String, dynamic> x, {bool withLines = true}) => {
-    ...x,
-    'created_at': (x['created_at'] as DateTime).toIso8601String(),
-    'items': withLines ? x['items'] : const [],
-    'payments': withLines ? x['payments'] : const [],
+  Map<String, dynamic> _saleJson(Map<String, dynamic> x, {bool withLines = true}) {
+    final credit = (x['payments'] as List)
+        .cast<Map<String, dynamic>>()
+        .where((p) => p['method'] == 'credit')
+        .fold<int>(0, (a, p) => a + (p['amount_cents'] as int));
+    final repaid = _repaid(x);
+    final balance = max(0, credit - repaid);
+    return {
+      ...x,
+      'created_at': (x['created_at'] as DateTime).toIso8601String(),
+      'items': withLines ? x['items'] : const [],
+      'payments': withLines ? x['payments'] : const [],
+      'credit_cents': credit,
+      'repaid_cents': repaid,
+      'balance_cents': balance,
+      'payment_status': balance <= 0 ? 'paid' : (balance >= (x['total_cents'] as int) ? 'unpaid' : 'partial'),
+      'credit_payments': withLines ? (x['credit_payments'] ?? const []) : const [],
+    };
+  }
+
+  int _repaid(Map<String, dynamic> x) => ((x['credit_payments'] as List?) ?? const [])
+      .cast<Map<String, dynamic>>()
+      .fold<int>(0, (a, p) => a + (p['amount_cents'] as int));
+
+  // Credit sales ----------------------------------------------------------------
+
+  ResponseBody _creditList(Map<String, String> q) {
+    final status = q['status'] ?? 'open';
+    final search = (q['q'] ?? '').trim().toLowerCase();
+    bool keep(Map<String, dynamic> j) {
+      final s = j['payment_status'];
+      final ok = switch (status) {
+        'open' => s != 'paid',
+        'all' => true,
+        _ => s == status,
+      };
+      return ok &&
+          (search.isEmpty ||
+              '${j['receipt_no']}' == search ||
+              (j['customer_name'] as String).toLowerCase().contains(search) ||
+              (j['customer_phone'] as String).contains(search));
+    }
+
+    final credit = [
+      for (final x in _sales.reversed)
+        if ((x['payments'] as List).any((p) => (p as Map)['method'] == 'credit')) _saleJson(x, withLines: false),
+    ];
+    final open = credit.where((j) => (j['balance_cents'] as int) > 0);
+    return _json(200, {
+      'items': credit.where(keep).toList(),
+      'totals': {
+        'outstanding_cents': open.fold<int>(0, (a, j) => a + (j['balance_cents'] as int)),
+        'open_sales': open.length,
+        'customers': open.map((j) => j['customer_phone']).toSet().length,
+      },
+    });
+  }
+
+  ResponseBody _payCredit(String id, Map<String, dynamic> body, String role) {
+    final x = _sales.where((x) => x['id'] == id).firstOrNull;
+    if (x == null) return _error(404, 'not_found', 'sale not found');
+    final j = _saleJson(x);
+    final balance = j['balance_cents'] as int;
+    final amount = (body['amount_cents'] as num?)?.toInt() ?? 0;
+    final method = body['method']?.toString() ?? '';
+    if (!['cash', 'card', 'mobile', 'other'].contains(method)) {
+      return _error(400, 'bad_request', 'payment method must be cash, card, mobile or other');
+    }
+    if ((j['credit_cents'] as int) == 0) return _error(400, 'bad_request', "this sale wasn't on credit");
+    if (balance <= 0) return _error(409, 'already_paid', 'This sale is already paid in full.');
+    if (amount <= 0) return _error(400, 'bad_request', 'the amount must be greater than 0');
+    if (amount > balance) {
+      return _error(400, 'more_than_owed', "That's more than is owed: ${(balance / 100).toStringAsFixed(2)}.");
+    }
+    (x['credit_payments'] ??= <Map<String, dynamic>>[]).add({
+      'id': 'demo-cp${_nextId++}',
+      'method': method,
+      'amount_cents': amount,
+      'reference': body['reference'] ?? '',
+      'received_by': _user(role)['name'],
+      'created_at': DateTime.now().toUtc().toIso8601String(),
+    });
+    return _json(201, _saleJson(x));
+  }
+
+  // Weekly and monthly reports -------------------------------------------------
+
+  ResponseBody _period(Map<String, String> q, int offset) {
+    final from = DateTime.parse(q['from']!);
+    final to = DateTime.parse(q['to']!);
+    final sales = _salesIn(q, null).toList();
+    Map<String, dynamic> decode(ResponseBody r) => jsonDecode(utf8.decode(_bodies[r]!)) as Map<String, dynamic>;
+    final days = <Map<String, dynamic>>[];
+    for (
+      var d = from.toUtc().add(Duration(minutes: offset));
+      d.isBefore(to.toUtc().add(Duration(minutes: offset)));
+      d = d.add(const Duration(days: 1))
+    ) {
+      final key =
+          '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-'
+          '${d.day.toString().padLeft(2, '0')}';
+      final those = sales.where((x) {
+        final l = (x['created_at'] as DateTime).toUtc().add(Duration(minutes: offset));
+        return l.year == d.year && l.month == d.month && l.day == d.day;
+      });
+      days.add({
+        'date': key,
+        'total_cents': those.fold<int>(0, (a, x) => a + (x['total_cents'] as int)),
+        'sale_count': those.length,
+      });
+    }
+    var given = 0, collected = 0;
+    for (final x in sales) {
+      for (final p in (x['payments'] as List).cast<Map<String, dynamic>>()) {
+        if (p['method'] == 'credit') given += p['amount_cents'] as int;
+      }
+    }
+    for (final x in _sales) {
+      for (final c in ((x['credit_payments'] as List?) ?? const []).cast<Map<String, dynamic>>()) {
+        final at = DateTime.parse(c['created_at'] as String);
+        if (!at.isBefore(from) && at.isBefore(to)) collected += c['amount_cents'] as int;
+      }
+    }
+    final totals = decode(_creditList(const {'status': 'open'}))['totals'] as Map<String, dynamic>;
+    return _json(200, {
+      'from': from.toUtc().toIso8601String(),
+      'to': to.toUtc().toIso8601String(),
+      'summary': _summary(sales, withCost: true),
+      'days': days,
+      'top_products': decode(_top(sales, 20))['items'],
+      'by_cashier': decode(_breakdown(sales, 'cashier'))['items'],
+      'credit': {
+        'given_cents': given,
+        'collected_cents': collected,
+        'outstanding_cents': totals['outstanding_cents'],
+        'open_sales': totals['open_sales'],
+      },
+    });
+  }
+
+  // Worker hours -----------------------------------------------------------------
+
+  Map<String, dynamic> _shiftJson(Map<String, dynamic> s, DateTime now) => {
+    'id': s['id'],
+    'user_id': s['user_id'],
+    'user_name': s['user_name'],
+    'started_at': (s['started_at'] as DateTime).toUtc().toIso8601String(),
+    'ended_at': (s['ended_at'] as DateTime?)?.toUtc().toIso8601String(),
+    'ended_by': s['ended_by'] ?? '',
+    'seconds': ((s['ended_at'] as DateTime? ?? now).difference(s['started_at'] as DateTime)).inSeconds.toDouble(),
   };
+
+  ResponseBody _shifts(
+    String method,
+    List<String> segments,
+    Map<String, String> q,
+    Map<String, dynamic> body,
+    String role,
+  ) {
+    final now = DateTime.now();
+    final me = _user(role);
+    Map<String, dynamic>? openOf(String user) =>
+        shifts.where((s) => s['user_id'] == user && s['ended_at'] == null).firstOrNull;
+    final manager = role == 'owner' || role == 'admin' || role == 'manager';
+    switch ((method, segments.elementAtOrNull(1))) {
+      case ('GET', 'me'):
+        final open = openOf(me['id'] as String);
+        return _json(200, {'shift': open == null ? null : _shiftJson(open, now)});
+      case ('POST', 'clock-in'):
+        if (openOf(me['id'] as String) != null) {
+          return _error(409, 'already_clocked_in', "You're already clocked in.");
+        }
+        final s = {'id': 'demo-shift-${_nextId++}', 'user_id': me['id'], 'user_name': me['name'], 'started_at': now};
+        shifts.add(s);
+        return _json(201, {'shift': _shiftJson(s, now)});
+      case ('POST', 'clock-out'):
+        final open = openOf(me['id'] as String);
+        if (open == null) return _error(409, 'not_clocked_in', "You aren't clocked in.");
+        open['ended_at'] = now;
+        return _json(200, {'shift': _shiftJson(open, now)});
+      case ('POST', final id?) when segments.elementAtOrNull(2) == 'end':
+        if (!manager) return _forbidden();
+        final s = shifts.where((s) => s['id'] == id && s['ended_at'] == null).firstOrNull;
+        if (s == null) return _error(404, 'not_found', 'no open shift with that id');
+        s['ended_at'] = now;
+        s['ended_by'] = me['name'];
+        return _json(200, {'shift': _shiftJson(s, now)});
+      case ('GET', null):
+        if (!manager) return _forbidden();
+        final from = DateTime.tryParse(q['from'] ?? '') ?? now.subtract(const Duration(days: 7));
+        final to = DateTime.tryParse(q['to'] ?? '') ?? now;
+        final inRange = shifts
+            .where(
+              (s) => (s['started_at'] as DateTime).isBefore(to) && (s['ended_at'] as DateTime? ?? now).isAfter(from),
+            )
+            .toList();
+        final people = <String, Map<String, dynamic>>{};
+        for (final s in inRange) {
+          final start = (s['started_at'] as DateTime).isBefore(from) ? from : s['started_at'] as DateTime;
+          final endRaw = s['ended_at'] as DateTime? ?? now;
+          final end = endRaw.isAfter(to) ? to : endRaw;
+          final p = people.putIfAbsent(s['user_id'] as String, () {
+            final r = (s['user_id'] as String).replaceFirst('demo-', '');
+            return {'user_id': s['user_id'], 'name': s['user_name'], 'role': r, 'seconds': 0.0, 'shifts': 0};
+          });
+          p['seconds'] = (p['seconds'] as double) + end.difference(start).inSeconds;
+          p['shifts'] = (p['shifts'] as int) + 1;
+          p['on_shift'] = openOf(s['user_id'] as String) != null;
+        }
+        return _json(200, {
+          'from': from.toUtc().toIso8601String(),
+          'to': to.toUtc().toIso8601String(),
+          'people': people.values.toList()..sort((a, b) => (b['seconds'] as double).compareTo(a['seconds'] as double)),
+          'shifts': [for (final s in inRange.reversed) _shiftJson(s, now)],
+        });
+    }
+    return _error(404, 'not_found', 'no demo route for $method /${segments.join('/')}');
+  }
 
   // Offline sync --------------------------------------------------------------
 
@@ -921,6 +1259,14 @@ class DemoBackend implements HttpClientAdapter {
     final total = gross - discount;
 
     final pays = ((body['payments'] as List?) ?? const []).cast<Map<String, dynamic>>();
+    if (pays.any((p) => p['method'] == 'credit') && !offline) {
+      if (!_pro) return _proOnly('Credit sales');
+      final named = (body['customer_name'] ?? '').toString().trim().isNotEmpty;
+      final phoned = (body['customer_phone'] ?? '').toString().trim().isNotEmpty;
+      if (!named || !phoned) {
+        return _error(400, 'bad_request', "a sale on credit needs the customer's name and phone number");
+      }
+    }
     final paid = pays.fold<int>(0, (a, p) => a + ((p['amount_cents'] as num?)?.toInt() ?? 0));
     final cash = pays
         .where((p) => p['method'] == 'cash')
@@ -1344,6 +1690,10 @@ class DemoBackend implements HttpClientAdapter {
             'product_insights',
             'expiry_tracking',
             'receipt_archive',
+            'credit_sales',
+            'company_info',
+            'period_reports',
+            'staff_hours',
           ])
             f: pro,
         },
@@ -1370,6 +1720,10 @@ class DemoBackend implements HttpClientAdapter {
         {'key': 'product_insights', 'label': 'Product insights'},
         {'key': 'expiry_tracking', 'label': 'Expiry tracking'},
         {'key': 'receipt_archive', 'label': 'Receipt archive'},
+        {'key': 'credit_sales', 'label': 'Credit sales'},
+        {'key': 'company_info', 'label': 'Company information'},
+        {'key': 'period_reports', 'label': 'Weekly & monthly reports'},
+        {'key': 'staff_hours', 'label': 'Worker hours'},
       ],
       'device': {'id': device, 'capture': _maxDevices == 0 || captureDevices.containsKey(device)},
       'devices': {'used': captureDevices.length, 'max': _maxDevices},
@@ -1456,13 +1810,21 @@ class DemoBackend implements HttpClientAdapter {
     'error': {'code': code, 'message': message},
   });
 
-  ResponseBody _json(int status, Object? body) => ResponseBody.fromString(
-    jsonEncode(body),
-    status,
-    headers: {
-      Headers.contentTypeHeader: [Headers.jsonContentType],
-    },
-  );
+  ResponseBody _json(int status, Object? body) {
+    final text = jsonEncode(body);
+    final res = ResponseBody.fromString(
+      text,
+      status,
+      headers: {
+        Headers.contentTypeHeader: [Headers.jsonContentType],
+      },
+    );
+    _bodies[res] = utf8.encode(text);
+    return res;
+  }
+
+  /// What each response carries, so one demo route can reuse another's.
+  final _bodies = Expando<List<int>>();
 }
 
 Map<String, dynamic> _p(

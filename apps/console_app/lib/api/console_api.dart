@@ -127,13 +127,19 @@ class ConsoleApi {
   });
 
   /// Registers a shop. Its sign-up code is returned once: it can't be read again.
-  Future<(Installation, NewSignupCode)> createShop(String name, String contact) => _call(() async {
-    final res = await _dio.post<Map<String, dynamic>>('/installations', data: {'name': name, 'contact': contact});
-    return (
-      Installation.fromJson(res.data!['installation'] as Map<String, dynamic>),
-      NewSignupCode.fromJson(res.data!),
-    );
-  });
+  /// [business] puts it under an owner's business: an existing one's name
+  /// adds it there, a new name makes one.
+  Future<(Installation, NewSignupCode)> createShop(String name, String contact, {String business = ''}) =>
+      _call(() async {
+        final res = await _dio.post<Map<String, dynamic>>(
+          '/installations',
+          data: {'name': name, 'contact': contact, 'business': business},
+        );
+        return (
+          Installation.fromJson(res.data!['installation'] as Map<String, dynamic>),
+          NewSignupCode.fromJson(res.data!),
+        );
+      });
 
   /// A new sign-up code for a shop. Earlier unused codes stop working; when
   /// this one is used, the server the shop had before is disconnected.
@@ -146,8 +152,14 @@ class ConsoleApi {
     await _dio.post<void>('/installations/$id/dismiss-copy-warning');
   });
 
-  Future<void> updateShop(String id, String name, String contact) => _call(() async {
-    await _dio.patch<void>('/installations/$id', data: {'name': name, 'contact': contact});
+  /// An empty [business] takes the shop out of its business.
+  Future<void> updateShop(String id, String name, String contact, {String business = ''}) => _call(() async {
+    await _dio.patch<void>('/installations/$id', data: {'name': name, 'contact': contact, 'business': business});
+  });
+
+  /// Renames a business, for all its shops.
+  Future<void> renameBusiness(String id, String name) => _call(() async {
+    await _dio.patch<void>('/businesses/$id', data: {'name': name});
   });
 
   Future<void> deleteShop(String id) => _call(() async {
