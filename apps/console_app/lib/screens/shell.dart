@@ -83,7 +83,7 @@ class _ConsoleShellState extends ConsumerState<ConsoleShell> {
               labelType: NavigationRailLabelType.all,
               leading: const Padding(
                 padding: EdgeInsets.symmetric(vertical: 16),
-                child: AppLogo(icon: Icons.monitor_heart_outlined, size: 36),
+                child: AppLogo(size: 36),
               ),
               destinations: [
                 for (final (i, t) in _tabs.indexed)
@@ -121,7 +121,7 @@ class _ConsoleShellState extends ConsumerState<ConsoleShell> {
         titleSpacing: 16,
         title: const Row(
           children: [
-            AppLogo(icon: Icons.monitor_heart_outlined, size: 28),
+            AppLogo(size: 28),
             SizedBox(width: 10),
             Text('Console'),
           ],

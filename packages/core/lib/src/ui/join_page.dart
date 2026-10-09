@@ -78,7 +78,7 @@ class _JoinPageState extends ConsumerState<JoinPage> {
                     children: [
                       Align(
                         alignment: Alignment.centerLeft,
-                        child: AppLogo(icon: widget.icon, size: 44),
+                        child: AppLogo(size: 44),
                       ),
                       const SizedBox(height: 20),
                       Text('Create your account', style: theme.textTheme.headlineSmall),

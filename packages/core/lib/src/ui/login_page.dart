@@ -98,7 +98,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
             if (showLogo) ...[
               Align(
                 alignment: Alignment.centerLeft,
-                child: AppLogo(icon: widget.icon, size: 44),
+                child: AppLogo(size: 44),
               ),
               const SizedBox(height: 24),
             ],
@@ -235,12 +235,7 @@ class _BrandPanel extends StatelessWidget {
         children: [
           Row(
             children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(color: fg.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(11)),
-                child: Icon(widget.icon, color: fg, size: 22),
-              ),
+              AppLogo(size: 40, color: fg.withValues(alpha: 0.15), textColor: fg),
               const SizedBox(width: 12),
               Text(widget.appName, style: theme.textTheme.titleLarge?.copyWith(color: fg)),
             ],

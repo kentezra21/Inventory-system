@@ -1,11 +1,15 @@
 import 'package:flutter/material.dart';
 
 /// Square brand mark: a rounded teal tile with an icon.
+/// The NK Flow mark: "NK" on the accent colour, as on the app icons.
 class AppLogo extends StatelessWidget {
-  const AppLogo({super.key, this.icon = Icons.inventory_2_rounded, this.size = 36});
+  const AppLogo({super.key, this.size = 36, this.color, this.textColor});
 
-  final IconData icon;
   final double size;
+
+  /// Defaults to the theme's primary colour (and white text on it).
+  final Color? color;
+  final Color? textColor;
 
   @override
   Widget build(BuildContext context) {
@@ -13,8 +17,19 @@ class AppLogo extends StatelessWidget {
     return Container(
       width: size,
       height: size,
-      decoration: BoxDecoration(color: scheme.primary, borderRadius: BorderRadius.circular(size * 0.28)),
-      child: Icon(icon, color: scheme.onPrimary, size: size * 0.56),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(color: color ?? scheme.primary, borderRadius: BorderRadius.circular(size * 0.24)),
+      child: Text(
+        'NK',
+        textScaler: TextScaler.noScaling,
+        style: TextStyle(
+          color: textColor ?? scheme.onPrimary,
+          fontSize: size * 0.4,
+          fontWeight: FontWeight.w800,
+          height: 1,
+          letterSpacing: size * 0.01,
+        ),
+      ),
     );
   }
 }

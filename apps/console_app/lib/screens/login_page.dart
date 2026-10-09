@@ -73,7 +73,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                         children: [
                           const Align(
                             alignment: Alignment.centerLeft,
-                            child: AppLogo(icon: Icons.monitor_heart_outlined, size: 44),
+                            child: AppLogo(size: 44),
                           ),
                           const SizedBox(height: 20),
                           Text('NK Flow Console', style: theme.textTheme.headlineSmall),

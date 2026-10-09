@@ -198,7 +198,7 @@ class _SalePageState extends ConsumerState<SalePage> {
       titleSpacing: 16,
       title: Row(
         children: [
-          const AppLogo(icon: Icons.point_of_sale_rounded, size: 30),
+          const AppLogo(size: 30),
           const SizedBox(width: 10),
           // An owner with several shops switches between them here; the
           // sale in progress belongs to the shop it was started in.
