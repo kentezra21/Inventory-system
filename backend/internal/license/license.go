@@ -50,6 +50,8 @@ const (
 	FeaturePeriodReports Feature = "period_reports"
 	// Clocking in and out, and hours worked per person.
 	FeatureStaffHours Feature = "staff_hours"
+	// Making barcodes for products without one, and printing barcode labels.
+	FeatureBarcodeLabels Feature = "barcode_labels"
 )
 
 // FeatureInfo describes a feature for the console and the apps.
@@ -71,6 +73,7 @@ var Catalog = []FeatureInfo{
 	{FeatureCompanyInfo, "Company information", "The company's name, address, contacts and tax PIN printed at the top of receipts."},
 	{FeaturePeriodReports, "Weekly & monthly reports", "Reports for any week or month, to read or download as PDF or CSV."},
 	{FeatureStaffHours, "Worker hours", "Staff clock in and out; hours worked per person and per week."},
+	{FeatureBarcodeLabels, "Barcode labels", "Make barcodes for products that have none, and print barcode labels on sticker sheets or a label printer."},
 }
 
 // Defaults are each plan's features and scanning-device limit.

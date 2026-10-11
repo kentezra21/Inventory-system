@@ -1,11 +1,16 @@
 import 'package:core/core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../ui/format.dart';
+import '../capture/capture_mode.dart';
+import '../stock/stock_providers.dart';
+import 'barcode_tools.dart';
 
 /// Creates a product (optionally pre-filled with a scanned [barcode]) or edits
-/// an existing [product]. Pops with the saved [Product].
+/// an existing [product]. Pops with the saved [Product]. A new product can
+/// start with an opening stock, recorded as received stock.
 class ProductFormPage extends ConsumerStatefulWidget {
   const ProductFormPage({super.key, this.barcode, this.product});
 
@@ -27,9 +32,11 @@ class _ProductFormPageState extends ConsumerState<ProductFormPage> {
   late final _tax = TextEditingController(text: _p == null ? '0' : (_p.taxRateBp / 100).toString());
   late final _barcode = TextEditingController(text: widget.barcode ?? '');
   late final _reorder = TextEditingController(text: _p == null ? '0' : formatQty(_p.reorderLevel));
+  final _opening = TextEditingController(text: '0');
   late bool _trackStock = _p?.trackStock ?? true;
   late bool _active = _p?.active ?? true;
   bool _busy = false;
+  bool _generating = false;
   String? _error;
 
   bool get _editing => _p != null;
@@ -37,23 +44,40 @@ class _ProductFormPageState extends ConsumerState<ProductFormPage> {
   @override
   void initState() {
     super.initState();
-    // Keep the margin preview live.
+    // Keep the margin preview and the barcode type live.
     _price.addListener(_refresh);
     _cost.addListener(_refresh);
+    _barcode.addListener(_refresh);
   }
 
   void _refresh() => setState(() {});
 
   @override
   void dispose() {
-    for (final c in [_sku, _name, _description, _price, _cost, _tax, _barcode, _reorder]) {
+    for (final c in [_sku, _name, _description, _price, _cost, _tax, _barcode, _reorder, _opening]) {
       c.dispose();
     }
     super.dispose();
   }
 
+  Future<void> _generate() async {
+    if (!await checkBarcodeLabels(context, ref)) return;
+    setState(() => _generating = true);
+    try {
+      _barcode.text = await newStoreBarcode(ref);
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } finally {
+      if (mounted) setState(() => _generating = false);
+    }
+  }
+
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
+    final opening = !_editing && _trackStock ? (parseQty(_opening.text) ?? 0) : 0.0;
+    // Opening stock is a stock entry: check capture mode before creating anything.
+    if (opening > 0 && !await ensureCapture(context)) return;
+    if (!mounted) return;
     setState(() {
       _busy = true;
       _error = null;
@@ -93,12 +117,41 @@ class _ProductFormPageState extends ConsumerState<ProductFormPage> {
             barcodes: [?barcode],
           ),
         );
+        if (opening > 0) {
+          try {
+            await ref.read(inventoryApiProvider).receive({saved.id: opening}, note: 'Opening stock');
+            invalidateStock(ref);
+          } on ApiException catch (e) {
+            // The product exists now; say what happened to its stock.
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  duration: const Duration(seconds: 8),
+                  content: Text(
+                    '${saved.name} was created, but its opening stock wasn’t saved: ${e.message} '
+                    'Add it with Receive stock.',
+                  ),
+                ),
+              );
+            }
+          }
+        }
       }
-      if (mounted) Navigator.of(context).pop(saved);
+      if (mounted) _leave(saved);
     } on ApiException catch (e) {
       if (mounted) setState(() => _error = e.message);
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// Back to where the form was opened from, or (opened by its address) to
+  /// the product, or the products list.
+  void _leave(Product? saved) {
+    if (context.canPop()) {
+      context.pop(saved);
+    } else {
+      context.go(saved == null ? '/products' : '/products/${saved.id}');
     }
   }
 
@@ -136,7 +189,7 @@ class _ProductFormPageState extends ConsumerState<ProductFormPage> {
     final margin = (price == null || price == 0) ? null : (price - cost) / price;
 
     final cancel = OutlinedButton(
-      onPressed: _busy ? null : () => Navigator.of(context).pop(),
+      onPressed: _busy ? null : () => _leave(null),
       child: const Text('Cancel'),
     );
     final save = FilledButton(
@@ -189,6 +242,10 @@ class _ProductFormPageState extends ConsumerState<ProductFormPage> {
         child: PageBody(
           maxWidth: 720,
           children: [
+            if (!_editing) ...[
+              const _Intro(),
+              gap,
+            ],
             _Section(
               title: 'Basics',
               subtitle: 'How the product appears in the catalog and on receipts.',
@@ -251,21 +308,45 @@ class _ProductFormPageState extends ConsumerState<ProductFormPage> {
             if (!_editing) ...[
               _Section(
                 title: 'Barcode',
-                subtitle: 'Scan it now, or add more codes later from the product page.',
+                subtitle:
+                    'Scan the barcode on the packet. No barcode? Generate one, then print labels for it from the '
+                    'product page.',
                 children: [
-                  TextFormField(
-                    controller: _barcode,
-                    decoration: const InputDecoration(
-                      labelText: 'Barcode (optional)',
-                      prefixIcon: Icon(Icons.qr_code_2, size: 20),
-                    ),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: TextFormField(
+                          controller: _barcode,
+                          decoration: InputDecoration(
+                            labelText: 'Barcode (optional)',
+                            prefixIcon: const Icon(Icons.qr_code_2, size: 20),
+                            helperText: switch (normalizeBarcode(_barcode.text)) {
+                              null => null,
+                              final code => 'Prints as ${barcodeKindOf(code).label}',
+                            },
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: OutlinedButton.icon(
+                          onPressed: _busy || _generating ? null : _generate,
+                          icon: _generating
+                              ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                              : const Icon(Icons.auto_awesome_outlined, size: 18),
+                          label: const Row(mainAxisSize: MainAxisSize.min, children: [Text('Generate'), ProTag()]),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
               gap,
             ],
             _Section(
-              title: 'Settings',
+              title: 'Stock',
               children: [
                 _Toggle(
                   title: 'Track stock',
@@ -287,6 +368,23 @@ class _ProductFormPageState extends ConsumerState<ProductFormPage> {
                       return (q == null || q < 0) ? 'Enter 0 or more' : null;
                     },
                   ),
+                  if (!_editing) ...[
+                    const SizedBox(height: 16),
+                    TextFormField(
+                      controller: _opening,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(
+                        labelText: 'Opening stock',
+                        prefixIcon: Icon(Icons.inventory_2_outlined, size: 20),
+                        helperText: 'How many you have right now. Saved as received stock. Leave 0 if none.',
+                        helperMaxLines: 2,
+                      ),
+                      validator: (v) {
+                        final q = parseQty(v ?? '');
+                        return (q == null || q < 0) ? 'Enter 0 or more' : null;
+                      },
+                    ),
+                  ],
                   const SizedBox(height: 8),
                 ],
                 if (_editing) ...[
@@ -302,6 +400,35 @@ class _ProductFormPageState extends ConsumerState<ProductFormPage> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Says what creating a product does, and where quantities go later.
+class _Intro extends StatelessWidget {
+  const _Intro();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(color: scheme.primaryContainer, borderRadius: BorderRadius.circular(12)),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.info_outline, color: scheme.onPrimaryContainer),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              'This adds the product to your list so the till can sell it. If you already have some, enter how '
+              'many under Opening stock. When more arrive later, use Receive stock.',
+              style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onPrimaryContainer),
+            ),
+          ),
+        ],
       ),
     );
   }

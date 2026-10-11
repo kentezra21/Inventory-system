@@ -236,6 +236,12 @@ Register-ScheduledTask -TaskName 'NK Flow backup' -Action $action -Trigger $trig
 
 # 6. Shortcuts ----------------------------------------------------------------
 Step 'Adding shortcuts'
+# The launchers (apps\*.exe) open each app in its own window with its own
+# icon, so the taskbar shows and pins NK Flow. They read the address here.
+$appsDir = Join-Path $InstallDir 'apps'
+if (Test-Path $appsDir) {
+    Set-Content -Path (Join-Path $appsDir 'server-url.txt') -Value "http://localhost:$Port/" -Encoding ascii
+}
 $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") |
     Where-Object { Test-Path $_ } | Select-Object -First 1
 $shell = New-Object -ComObject WScript.Shell
@@ -243,9 +249,14 @@ $menu = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\NK Flo
 New-Item -ItemType Directory -Force -Path $menu | Out-Null
 foreach ($app in @(@{ Name = 'NK Flow POS'; Path = 'pos'; Icon = 'pos.ico' }, @{ Name = 'NK Flow Inventory'; Path = 'inventory'; Icon = 'inventory.ico' })) {
     $url = "http://localhost:$Port/$($app.Path)/"
+    $exe = Join-Path $appsDir "$($app.Name).exe"
     foreach ($folder in @([Environment]::GetFolderPath('CommonDesktopDirectory'), $menu)) {
         $link = $shell.CreateShortcut((Join-Path $folder "$($app.Name).lnk"))
-        if ($edge) {
+        $link.Arguments = ''
+        if (Test-Path $exe) {
+            $link.TargetPath = $exe
+            $link.WorkingDirectory = $appsDir
+        } elseif ($edge) {
             # Its own window, without the browser's address bar.
             $link.TargetPath = $edge
             $link.Arguments = "--app=$url"

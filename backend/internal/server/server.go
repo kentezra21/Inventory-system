@@ -26,6 +26,7 @@ import (
 	"github.com/kentezra21/inventory-system/backend/internal/license"
 	"github.com/kentezra21/inventory-system/backend/internal/offline"
 	"github.com/kentezra21/inventory-system/backend/internal/products"
+	"github.com/kentezra21/inventory-system/backend/internal/push"
 	"github.com/kentezra21/inventory-system/backend/internal/sales"
 	"github.com/kentezra21/inventory-system/backend/internal/settings"
 	"github.com/kentezra21/inventory-system/backend/internal/shifts"
@@ -79,6 +80,10 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, lic *entitl
 	if err := activationS.Start(ctx); err != nil {
 		slog.Error("control plane connection", "err", err)
 	}
+	// Low-stock alerts to the owner's and managers' phones, through the control plane.
+	pushStore := push.NewStore(pool)
+	pushH := push.NewHandler(pushStore)
+	go push.NewRelay(pushStore, lic, activationS.Connection).Run(ctx, hub)
 
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID, middleware.RealIP, requestLogger, middleware.Recoverer)
@@ -194,6 +199,9 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, lic *entitl
 			r.Group(func(r chi.Router) {
 				r.Use(auth.RequireRole(auth.RoleOwner, auth.RoleAdmin, auth.RoleManager))
 				r.Method(http.MethodGet, "/devices", h(licenseH.Devices))
+				// Phones that get low-stock alerts.
+				r.Method(http.MethodPost, "/push/devices", h(pushH.Register))
+				r.Method(http.MethodDelete, "/push/devices", h(pushH.Unregister))
 				r.Method(http.MethodPost, "/devices", h(licenseH.Claim))
 				r.Method(http.MethodDelete, "/devices/{id}", h(licenseH.Release))
 				// Only managers turn stock capture on and off.

@@ -1,12 +1,11 @@
 {
     "name": "NK Flow Inventory",
-    "short_name": "NK Flow",
+    "short_name": "NK Inventory",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
-    "orientation": "portrait-primary",
+    "background_color": "#0F766E",
+    "theme_color": "#0F766E",
+    "description": "Stock, products, staff and sales reports.",
     "prefer_related_applications": false,
     "icons": [
         {

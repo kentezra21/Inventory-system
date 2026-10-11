@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import 'push_alerts.dart';
 import 'system_notifier.dart';
 
 /// Something the manager should hear about.
@@ -140,10 +141,13 @@ class _StockAlertListenerState extends ConsumerState<StockAlertListener> {
     };
     final id = switch (alert) {
       AlreadyLow() => 0,
-      NewlyLow(:final level) => level.productId.hashCode & 0x7fffffff,
+      NewlyLow(:final level) => stockNotificationId(level.productId),
     };
     // Phone notifications are a Pro feature; Basic sees the snackbar only.
-    if (ref.read(licenseInfoProvider).has(Feature.lowStockPush)) {
+    // With push alerts on, Firebase delivers them while the app is in the
+    // background, so this doesn't add a second one.
+    final background = WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed;
+    if (ref.read(licenseInfoProvider).has(Feature.lowStockPush) && !(background && ref.read(pushActiveProvider))) {
       ref.read(systemNotifierProvider).show(id, title, body);
     }
 

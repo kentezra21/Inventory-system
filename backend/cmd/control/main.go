@@ -113,11 +113,22 @@ func run() error {
 	}
 	go control.NewMonitor(store, notifier, cfg.downAfter).Run(ctx)
 
+	opts := []control.Option{control.WithDownloads(os.Getenv("CONTROL_DOWNLOADS_DIR"))}
+	if path := strings.TrimSpace(os.Getenv("CONTROL_FIREBASE_KEY")); path != "" {
+		fcm, err := control.LoadFCM(path)
+		if err != nil {
+			return fmt.Errorf("CONTROL_FIREBASE_KEY: %w", err)
+		}
+		opts = append(opts, control.WithPusher(fcm))
+		slog.Info("phone alerts on", "firebase_project", fcm.ProjectID())
+	} else {
+		slog.Warn("CONTROL_FIREBASE_KEY is not set: shops' low-stock phone alerts won't be sent")
+	}
+
 	srv := &http.Server{
 		Addr: cfg.addr,
 		Handler: control.NewServer(pool, store, control.NewTokens(cfg.jwtSecret, 12*time.Hour), notifier,
-			control.LicenseConfig{Key: key, Support: cfg.support, Location: cfg.location}, cfg.cors,
-			control.WithDownloads(os.Getenv("CONTROL_DOWNLOADS_DIR"))),
+			control.LicenseConfig{Key: key, Support: cfg.support, Location: cfg.location}, cfg.cors, opts...),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,

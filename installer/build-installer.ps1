@@ -6,6 +6,8 @@
   Puts together installer\out\payload:
     server\nkflow-server.exe   the shop server (Go), for 64-bit Windows
     web\pos, web\inventory       the POS and Inventory apps, served by the server
+    apps\NK Flow POS.exe, apps\NK Flow Inventory.exe
+                                 their windows, with their own taskbar icons
     pgsql\                       PostgreSQL (bin, lib, share only)
     redist\vc_redist.x64.exe     the Visual C++ runtime PostgreSQL needs
     scripts\                     setup, backup and removal scripts
@@ -79,6 +81,27 @@ foreach ($app in @(@{ Name = 'pos'; Dir = 'apps\pos_app' }, @{ Name = 'inventory
     Copy-Item $built (Join-Path $payload "web\$($app.Name)") -Recurse
     New-Item -ItemType Directory -Force -Path (Join-Path $payload 'icons') | Out-Null
     Copy-Item (Join-Path $root "$($app.Dir)\windows\runner\resources\app_icon.ico") (Join-Path $payload "icons\$($app.Name).ico")
+}
+
+# App launchers ----------------------------------------------------------------
+# Small programs that open each app in its own window with its own icon, so
+# the taskbar shows and pins NK Flow rather than the browser.
+$launcher = Join-Path $here 'launcher'
+$syso = Join-Path $launcher 'rsrc_windows_amd64.syso'
+Push-Location $launcher
+$env:GOOS = 'windows'; $env:GOARCH = 'amd64'; $env:CGO_ENABLED = '0'
+try {
+    foreach ($app in @(@{ Path = 'pos'; Name = 'NK Flow POS' }, @{ Path = 'inventory'; Name = 'NK Flow Inventory' })) {
+        Step "Building the $($app.Name) launcher"
+        Run 'go' @('run', './mkres', '-ico', (Join-Path $payload "icons\$($app.Path).ico"), '-name', $app.Name,
+            '-version', $Version, '-out', $syso)
+        Run 'go' @('build', '-trimpath', "-ldflags=-s -w -H windowsgui -X main.appPath=$($app.Path)",
+            '-o', (Join-Path $payload "apps\$($app.Name).exe"), '.')
+    }
+} finally {
+    Remove-Item $syso -ErrorAction SilentlyContinue
+    Pop-Location
+    Remove-Item Env:\GOOS, Env:\GOARCH, Env:\CGO_ENABLED
 }
 
 # PostgreSQL -----------------------------------------------------------------

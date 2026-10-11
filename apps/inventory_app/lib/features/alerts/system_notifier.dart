@@ -41,7 +41,7 @@ class LocalSystemNotifier implements SystemNotifier {
   Future<bool> _init() async {
     await _plugin.initialize(
       settings: const InitializationSettings(
-        android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+        android: AndroidInitializationSettings('@drawable/ic_stat_nk'),
         iOS: DarwinInitializationSettings(),
       ),
     );

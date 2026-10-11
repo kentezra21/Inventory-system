@@ -1,12 +1,11 @@
 {
     "name": "NK Flow POS",
-    "short_name": "NK Flow",
+    "short_name": "NK POS",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
-    "orientation": "portrait-primary",
+    "background_color": "#C2410C",
+    "theme_color": "#C2410C",
+    "description": "The till: scan, sell and print receipts.",
     "prefer_related_applications": false,
     "icons": [
         {

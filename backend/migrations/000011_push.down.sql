@@ -1,0 +1,2 @@
+DROP TABLE IF EXISTS push_sent;
+DROP TABLE IF EXISTS push_devices;

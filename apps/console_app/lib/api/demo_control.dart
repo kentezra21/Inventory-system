@@ -70,6 +70,7 @@ class DemoControl implements HttpClientAdapter {
     {'key': 'company_info', 'label': 'Company information', 'about': 'Company details at the top of receipts.'},
     {'key': 'period_reports', 'label': 'Weekly & monthly reports', 'about': 'Reports to read or download.'},
     {'key': 'staff_hours', 'label': 'Worker hours', 'about': 'Clock in and out; hours per person.'},
+    {'key': 'barcode_labels', 'label': 'Barcode labels', 'about': 'Make barcodes and print labels.'},
   ];
 
   /// Adds the evaluated license to a shop, the way the control plane does.

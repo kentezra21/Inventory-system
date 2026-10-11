@@ -109,6 +109,14 @@ func (s *Service) Start(ctx context.Context) error {
 	return nil
 }
 
+// Connection is the control plane's address and this shop's current token;
+// the token is empty while the shop isn't connected.
+func (s *Service) Connection() (url, token string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.controlURL, s.token
+}
+
 // connect replaces any running reporter with one using token.
 func (s *Service) connect(token string) {
 	s.mu.Lock()

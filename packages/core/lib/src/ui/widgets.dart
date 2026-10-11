@@ -1,37 +1,72 @@
 import 'package:flutter/material.dart';
 
-/// Square brand mark: a rounded teal tile with an icon.
-/// The NK Flow mark: "NK" on the accent colour, as on the app icons.
+/// The NK Flow mark, as on the app icons: an N and a K sharing a stem, the
+/// K's arm rising into an arrow, white on a rounded teal tile.
 class AppLogo extends StatelessWidget {
-  const AppLogo({super.key, this.size = 36, this.color, this.textColor});
+  const AppLogo({super.key, this.size = 36, this.color, this.markColor});
 
   final double size;
 
-  /// Defaults to the theme's primary colour (and white text on it).
+  /// A flat tile colour instead of the brand gradient.
   final Color? color;
-  final Color? textColor;
+  final Color? markColor;
+
+  static const _teal = [Color(0xFF14B8A6), Color(0xFF0F5F59)];
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Container(
-      width: size,
-      height: size,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(color: color ?? scheme.primary, borderRadius: BorderRadius.circular(size * 0.24)),
-      child: Text(
-        'NK',
-        textScaler: TextScaler.noScaling,
-        style: TextStyle(
-          color: textColor ?? scheme.onPrimary,
-          fontSize: size * 0.4,
-          fontWeight: FontWeight.w800,
-          height: 1,
-          letterSpacing: size * 0.01,
+    return Semantics(
+      label: 'NK Flow',
+      image: true,
+      child: Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          color: color,
+          gradient: color == null
+              ? const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: _teal)
+              : null,
+          borderRadius: BorderRadius.circular(size * 116 / 512),
         ),
+        child: CustomPaint(painter: _MarkPainter(markColor ?? Colors.white)),
       ),
     );
   }
+}
+
+class _MarkPainter extends CustomPainter {
+  _MarkPainter(this.color);
+
+  final Color color;
+
+  // On a 512 grid, the same as scripts/make-icons.py.
+  static const _paths = [
+    [Offset(128, 372), Offset(128, 140), Offset(248, 372), Offset(248, 140)],
+    [Offset(248, 270), Offset(372, 146)],
+    [Offset(300, 140), Offset(378, 140), Offset(378, 218)],
+    [Offset(298, 228), Offset(384, 372)],
+  ];
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final k = size.width / 512;
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 46 * k
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    for (final points in _paths) {
+      final path = Path()..moveTo(points.first.dx * k, points.first.dy * k);
+      for (final p in points.skip(1)) {
+        path.lineTo(p.dx * k, p.dy * k);
+      }
+      canvas.drawPath(path, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_MarkPainter old) => old.color != color;
 }
 
 /// Title row at the top of a page, with an optional subtitle and actions.

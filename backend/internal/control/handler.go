@@ -32,6 +32,9 @@ type Handler struct {
 	now      func() time.Time
 	// downloads is the folder the Get NK Flow page offers files from.
 	downloads string
+	// pusher delivers shops' phone alerts; nil until Firebase is set up.
+	pusher Pusher
+	pushes pushLimiter
 }
 
 // LicenseConfig is how the control plane signs entitlements.
@@ -82,6 +85,7 @@ func NewServer(pool *pgxpool.Pool, store *Store, tokens *Tokens, notifier Notifi
 		r.Method(http.MethodPost, "/signup/lookup", h(hd.LookupCode))
 		// Shops' servers authenticate with their installation token.
 		r.Method(http.MethodPost, "/ingest/heartbeat", h(hd.Heartbeat))
+		r.Method(http.MethodPost, "/ingest/push", h(hd.Push))
 		// A new shop's server trades its sign-up code for a token.
 		r.Method(http.MethodPost, "/activate", h(hd.Activate))
 

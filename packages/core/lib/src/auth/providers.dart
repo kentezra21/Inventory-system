@@ -9,6 +9,7 @@ import '../api/insights_api.dart';
 import '../api/inventory_api.dart';
 import '../api/pro_ops_api.dart';
 import '../api/products_api.dart';
+import '../api/push_api.dart';
 import '../api/sales_api.dart';
 import '../api/server_address.dart';
 import '../api/settings_api.dart';
@@ -81,6 +82,28 @@ final syncApiProvider = Provider<SyncApi>((ref) => SyncApi(ref.watch(apiClientPr
 final insightsApiProvider = Provider<InsightsApi>((ref) => InsightsApi(ref.watch(apiClientProvider).dio));
 
 final staffApiProvider = Provider<StaffApi>((ref) => StaffApi(ref.watch(apiClientProvider).dio));
+
+final pushApiProvider = Provider<PushApi>((ref) => PushApi(ref.watch(apiClientProvider).dio));
+
+/// Work to do while still signed in, just before signing out (such as
+/// telling the shop to stop sending this phone alerts).
+class SignOutHooks {
+  final _hooks = <Future<void> Function()>[];
+
+  void add(Future<void> Function() hook) => _hooks.add(hook);
+  void remove(Future<void> Function() hook) => _hooks.remove(hook);
+
+  /// Runs every hook; a slow or failing one never stops the sign-out.
+  Future<void> run() async {
+    for (final hook in List.of(_hooks)) {
+      try {
+        await hook().timeout(const Duration(seconds: 3));
+      } catch (_) {}
+    }
+  }
+}
+
+final signOutHooksProvider = Provider<SignOutHooks>((ref) => SignOutHooks());
 
 final settingsApiProvider = Provider<SettingsApi>((ref) => SettingsApi(ref.watch(apiClientProvider).dio));
 
@@ -162,5 +185,8 @@ class AuthController extends AsyncNotifier<AuthSession?> {
     return user;
   }
 
-  Future<void> logout() => ref.read(sessionStoreProvider).clear();
+  Future<void> logout() async {
+    await ref.read(signOutHooksProvider).run();
+    await ref.read(sessionStoreProvider).clear();
+  }
 }

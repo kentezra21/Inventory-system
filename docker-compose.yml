@@ -75,8 +75,12 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS:-*}
       # The installer and Android apps offered on the Get NK Flow page (/get).
       CONTROL_DOWNLOADS_DIR: /downloads
+      # Low-stock phone alerts: the Firebase service account key, put in
+      # ./secrets (see docs/push-alerts.md), e.g. /secrets/firebase-key.json.
+      CONTROL_FIREBASE_KEY: ${CONTROL_FIREBASE_KEY:-}
     volumes:
       - ./installer/out:/downloads:ro
+      - ./secrets:/secrets:ro
     ports:
       - "${CONTROL_PORT:-8090}:8090"
 

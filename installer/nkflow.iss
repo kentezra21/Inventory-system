@@ -40,7 +40,7 @@ Source: "out\payload\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs c
 
 [Run]
 Filename: "{commondesktop}\NK Flow Inventory.lnk"; Description: "Open NK Flow Inventory to sign in and activate the shop"; \
-  Flags: postinstall shellexec nowait skipifsilent skipifdoesntexist
+  Flags: postinstall shellexec nowait skipifsilent skipifdoesntexist runasoriginaluser
 
 [Code]
 var

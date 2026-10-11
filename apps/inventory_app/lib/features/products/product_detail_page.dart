@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../ui/format.dart';
 import '../stock/product_stock_card.dart';
+import 'barcode_tools.dart';
 import 'product_providers.dart';
 
 class ProductDetailPage extends ConsumerWidget {
@@ -232,6 +233,22 @@ class _BarcodesCardState extends ConsumerState<_BarcodesCard> {
     await _run((api) => api.addBarcode(widget.product.id, code), 'Added barcode $code');
   }
 
+  Future<void> _generate() async {
+    if (!await checkBarcodeLabels(context, ref)) return;
+    final String code;
+    try {
+      setState(() => _busy = true);
+      code = await newStoreBarcode(ref);
+    } on ApiException catch (e) {
+      if (mounted) {
+        setState(() => _busy = false);
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      }
+      return;
+    }
+    await _run((api) => api.addBarcode(widget.product.id, code), 'Made barcode $code: print labels to stick on the items');
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -297,6 +314,28 @@ class _BarcodesCardState extends ConsumerState<_BarcodesCard> {
                 ],
               ),
             ],
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                if (widget.canManage)
+                  Tooltip(
+                    message: 'Make a new barcode for items that don’t have one',
+                    child: OutlinedButton.icon(
+                      onPressed: _busy ? null : _generate,
+                      icon: const Icon(Icons.auto_awesome_outlined, size: 18),
+                      label: const Row(mainAxisSize: MainAxisSize.min, children: [Text('Generate barcode'), ProTag()]),
+                    ),
+                  ),
+                if (codes.isNotEmpty)
+                  OutlinedButton.icon(
+                    onPressed: () => printProductLabels(context, ref, widget.product),
+                    icon: const Icon(Icons.print_outlined, size: 18),
+                    label: const Row(mainAxisSize: MainAxisSize.min, children: [Text('Print labels'), ProTag()]),
+                  ),
+              ],
+            ),
           ],
         ),
       ),

@@ -12,14 +12,21 @@
   %USERPROFILE%\.nkflow. Back that folder up somewhere safe: Android only
   installs updates signed with the same key.
 
+  Low-stock push alerts need the Firebase project's google-services.json
+  (docs/push-alerts.md): pass it with -FirebaseConfig, or keep it at
+  %USERPROFILE%\.nkflow\google-services.json. Without it the Inventory app
+  works as before, without alerts while it's closed.
+
 .EXAMPLE
   .\installer\build-android.ps1 -NewKey
   .\installer\build-android.ps1 -Version 1.2.0 -BuildNumber 12
+  .\installer\build-android.ps1 -Version 1.2.0 -BuildNumber 12 -FirebaseConfig $HOME\Downloads\google-services.json
 #>
 param(
     [string]$Version = '1.0.0',
     [int]$BuildNumber = 1,
-    [switch]$NewKey
+    [switch]$NewKey,
+    [string]$FirebaseConfig = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -65,6 +72,28 @@ foreach ($app in $apps) {
     }
 }
 
+# Push alerts: the Inventory app's Firebase settings, from google-services.json.
+$firebase = @()
+if (-not $FirebaseConfig) {
+    $default = Join-Path $keyDir 'google-services.json'
+    if (Test-Path $default) { $FirebaseConfig = $default }
+}
+if ($FirebaseConfig) {
+    $gs = Get-Content $FirebaseConfig -Raw | ConvertFrom-Json
+    $client = $gs.client | Where-Object { $_.client_info.android_client_info.package_name -eq 'com.nkflow.inventory' } |
+        Select-Object -First 1
+    if (-not $client) { throw "$FirebaseConfig has no Android app com.nkflow.inventory: add it in the Firebase console." }
+    $firebase = @(
+        "--dart-define=FIREBASE_API_KEY=$($client.api_key[0].current_key)",
+        "--dart-define=FIREBASE_APP_ID=$($client.client_info.mobilesdk_app_id)",
+        "--dart-define=FIREBASE_SENDER_ID=$($gs.project_info.project_number)",
+        "--dart-define=FIREBASE_PROJECT_ID=$($gs.project_info.project_id)"
+    )
+    Write-Host "Push alerts: on (Firebase project $($gs.project_info.project_id))" -ForegroundColor Green
+} else {
+    Write-Host 'Push alerts: off (no google-services.json; see docs/push-alerts.md)' -ForegroundColor Yellow
+}
+
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 foreach ($app in $apps) {
     Step "Building NK Flow $($app.Name) $Version"
@@ -72,9 +101,11 @@ foreach ($app in $apps) {
     Push-Location (Join-Path $root $app.Dir)
     try {
         # Phones only (ARM): leaving out the x86 code for emulators makes the APK much smaller to share.
-        Run 'flutter' @('build', 'apk', '--release', '--obfuscate', "--split-debug-info=$symbols",
+        $flutterArgs = @('build', 'apk', '--release', '--obfuscate', "--split-debug-info=$symbols",
             '--target-platform=android-arm,android-arm64',
             "--build-name=$Version", "--build-number=$BuildNumber")
+        if ($app.Name -eq 'Inventory') { $flutterArgs += $firebase }
+        Run 'flutter' $flutterArgs
     } finally { Pop-Location }
     $apk = Join-Path $out "NKFlow-$($app.Name)-$Version.apk"
     Copy-Item (Join-Path $root "$($app.Dir)\build\app\outputs\flutter-apk\app-release.apk") $apk -Force

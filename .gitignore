@@ -24,3 +24,7 @@ backend/bin/
 *.out
 installer/.cache/
 installer/out/
+installer/launcher/rsrc_*.syso
+secrets/*
+!secrets/README.txt
+__pycache__/

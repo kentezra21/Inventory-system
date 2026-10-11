@@ -64,6 +64,9 @@ class DemoBackend implements HttpClientAdapter {
   /// Devices set up for scanning: device id → name.
   final captureDevices = <String, String>{};
 
+  /// Phones registered for low-stock alerts.
+  final pushDevices = <String>{};
+
   /// Stock capture mode. On by default for an unmanaged demo so stock can be
   /// entered straight away; off when acting as a shop on a plan.
   late bool captureOn = plan == null;
@@ -232,6 +235,13 @@ class DemoBackend implements HttpClientAdapter {
         'urls': ['http://192.168.1.20:8080', 'http://10.0.0.5:8080'],
         'port': '8080',
       });
+    }
+    if (path == '/push/devices') {
+      if (role != 'owner' && role != 'admin' && role != 'manager') return _forbidden();
+      final token = body['token'] as String? ?? '';
+      if (method == 'POST') pushDevices.add(token);
+      if (method == 'DELETE') pushDevices.remove(token);
+      return ResponseBody.fromString('', 204);
     }
     if (path == '/staff' || path.startsWith('/staff/')) {
       if (role != 'owner' && role != 'admin' && role != 'manager') return _forbidden();
@@ -1694,6 +1704,7 @@ class DemoBackend implements HttpClientAdapter {
             'company_info',
             'period_reports',
             'staff_hours',
+            'barcode_labels',
           ])
             f: pro,
         },
@@ -1724,6 +1735,7 @@ class DemoBackend implements HttpClientAdapter {
         {'key': 'company_info', 'label': 'Company information'},
         {'key': 'period_reports', 'label': 'Weekly & monthly reports'},
         {'key': 'staff_hours', 'label': 'Worker hours'},
+        {'key': 'barcode_labels', 'label': 'Barcode labels'},
       ],
       'device': {'id': device, 'capture': _maxDevices == 0 || captureDevices.containsKey(device)},
       'devices': {'used': captureDevices.length, 'max': _maxDevices},

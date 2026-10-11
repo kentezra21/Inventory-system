@@ -235,7 +235,7 @@ class _BrandPanel extends StatelessWidget {
         children: [
           Row(
             children: [
-              AppLogo(size: 40, color: fg.withValues(alpha: 0.15), textColor: fg),
+              AppLogo(size: 40, color: fg.withValues(alpha: 0.15), markColor: fg),
               const SizedBox(width: 12),
               Text(widget.appName, style: theme.textTheme.titleLarge?.copyWith(color: fg)),
             ],

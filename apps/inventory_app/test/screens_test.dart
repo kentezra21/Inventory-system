@@ -782,6 +782,43 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Manager'), findsNothing);
   });
+
+  testWidgets('a new product with opening stock and a generated barcode', (tester) async {
+    final c = await pumpApp(tester, const Size(1440, 1200));
+    await signIn(tester, c, 'manager@shop.com');
+    await visit(tester, c, '/products/new');
+    expect(find.textContaining('When more arrive later, use Receive stock'), findsOneWidget);
+
+    await tester.enterText(find.widgetWithText(TextFormField, 'Name'), 'Brown Sugar 1kg');
+    await tester.enterText(find.widgetWithText(TextFormField, 'SKU'), 'SUG-1KG');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Selling price'), '165');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Opening stock'), '12');
+    await tester.ensureVisible(find.widgetWithText(OutlinedButton, 'Generate'));
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Generate'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+    await tester.pumpAndSettle();
+    expect(find.text('Prints as EAN-13'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Create product'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.pumpAndSettle();
+
+    final found = await tester.runAsync(() => c.read(productsApiProvider).list(query: 'SUG-1KG'));
+    final sugar = found!.single;
+    expect(sugar.stockQty, 12);
+    expect(sugar.barcodes.single, startsWith('20'));
+    expect(barcodeKindOf(sugar.barcodes.single), BarcodeKind.ean13);
+  });
+
+  testWidgets('Basic: generating barcodes and printing labels are Pro', (tester) async {
+    final c = await pumpApp(tester, const Size(1440, 1000), plan: 'basic');
+    await signIn(tester, c, 'manager@shop.com');
+    await visit(tester, c, '/products/demo-p1');
+    await tester.ensureVisible(find.textContaining('Print labels'));
+    await tester.tap(find.textContaining('Print labels'));
+    await tester.pumpAndSettle();
+    expect(find.text('Barcode labels is part of NK Flow Pro.'), findsOneWidget);
+  });
 }
 
 /// Each connection says "ready" straight away, then relays what the test pushes.
@@ -813,6 +850,7 @@ class _ScriptedEvents extends EventsApi {
     }
     _open.clear();
   }
+
 }
 
 class _RecordingNotifier implements SystemNotifier {

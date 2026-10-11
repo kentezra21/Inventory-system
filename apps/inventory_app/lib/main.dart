@@ -2,6 +2,7 @@ import 'package:core/core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'features/alerts/push_alerts.dart';
 import 'router.dart';
 
 Future<void> main() async {
@@ -29,7 +30,7 @@ class InventoryApp extends ConsumerWidget {
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light,
       darkTheme: AppTheme.dark,
-      builder: (context, child) => LicenseKeeper(child: demoBanner(context, child)),
+      builder: (context, child) => LicenseKeeper(child: PushAlerts(child: demoBanner(context, child))),
       routerConfig: ref.watch(routerProvider),
     );
   }

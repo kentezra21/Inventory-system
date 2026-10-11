@@ -1,12 +1,11 @@
 {
     "name": "NK Flow Console",
-    "short_name": "NK Flow",
+    "short_name": "NK Console",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
+    "background_color": "#0F172A",
+    "theme_color": "#0F172A",
     "description": "NK Flow Console: the developer's monitoring app.",
-    "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [
         {

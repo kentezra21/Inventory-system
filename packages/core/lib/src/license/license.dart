@@ -19,6 +19,7 @@ abstract final class Feature {
   static const companyInfo = 'company_info';
   static const periodReports = 'period_reports';
   static const staffHours = 'staff_hours';
+  static const barcodeLabels = 'barcode_labels';
 }
 
 enum Billing {
