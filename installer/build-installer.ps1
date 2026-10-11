@@ -7,6 +7,7 @@
     server\nkflow-server.exe   the shop server (Go), for 64-bit Windows
     web\pos, web\inventory       the POS and Inventory apps, served by the server
     pgsql\                       PostgreSQL (bin, lib, share only)
+    redist\vc_redist.x64.exe     the Visual C++ runtime PostgreSQL needs
     scripts\                     setup, backup and removal scripts
     icons\
   then compiles installer\nkflow.iss with Inno Setup.
@@ -104,6 +105,17 @@ try {
 foreach ($tool in @('initdb.exe', 'pg_ctl.exe', 'postgres.exe', 'pg_dump.exe', 'pg_restore.exe', 'createdb.exe', 'pg_isready.exe')) {
     if (-not (Test-Path (Join-Path $payload "pgsql\bin\$tool"))) { throw "PostgreSQL is missing $tool" }
 }
+
+# PostgreSQL needs the Visual C++ runtime (vcruntime140.dll, msvcp140.dll),
+# which a fresh Windows often lacks: setup installs it when it's missing.
+$redist = Join-Path $cache 'vc_redist.x64.exe'
+if (-not (Test-Path $redist)) {
+    Step 'Downloading the Visual C++ runtime (about 25 MB, once)'
+    Run 'curl.exe' @('-fL', '-o', "$redist.part", 'https://aka.ms/vs/17/release/vc_redist.x64.exe')
+    Move-Item "$redist.part" $redist
+}
+New-Item -ItemType Directory -Force -Path (Join-Path $payload 'redist') | Out-Null
+Copy-Item $redist (Join-Path $payload 'redist\vc_redist.x64.exe')
 
 # Scripts --------------------------------------------------------------------
 Step 'Adding the setup scripts'

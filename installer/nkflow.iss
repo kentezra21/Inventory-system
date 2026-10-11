@@ -94,13 +94,22 @@ begin
   end;
 end;
 
-{ Stop the server before replacing its files on an upgrade. }
+{ Before replacing files on an upgrade or a retry, stop everything that runs
+  from the install folder: the server (disabled first, so Windows doesn't
+  restart it; setup turns it back on), the database, and any leftover
+  postgres.exe / nkflow-server.exe. Otherwise copying fails with DeleteFile code 5. }
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Code: Integer;
+  Cmd: String;
 begin
-  Exec(ExpandConstant('{sys}\sc.exe'), 'stop NKFlow', '', SW_HIDE, ewWaitUntilTerminated, Code);
-  Sleep(2000);
+  Cmd := '$app = ''' + ExpandConstant('{app}') + '\''; ' +
+    'sc.exe config NKFlow start= disabled | Out-Null; ' +
+    'Stop-Service NKFlow, NKFlowDB -Force -ErrorAction SilentlyContinue; ' +
+    'Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($app, [StringComparison]::OrdinalIgnoreCase) } | ' +
+    'Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 2';
+  Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+    '-NoProfile -ExecutionPolicy Bypass -Command "' + Cmd + '"', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Result := '';
 end;
 

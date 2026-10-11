@@ -63,10 +63,29 @@ $pgData = Join-Path $DataDir 'pgdata'
 $dbPort = 5433
 if (-not (Test-Path $server)) { Fail "The NK Flow server isn't in $InstallDir." }
 
+# 0. Visual C++ runtime --------------------------------------------------------
+# PostgreSQL's programs need it; a fresh Windows often doesn't have it, or has
+# one too old. If PostgreSQL won't start, (re)install the bundled copy.
+$sys = Join-Path $env:WINDIR 'System32'
+$hasRuntime = (Test-Path (Join-Path $sys 'vcruntime140.dll')) -and (Test-Path (Join-Path $sys 'msvcp140.dll'))
+if (-not $hasRuntime -or (Native (Join-Path $pg 'initdb.exe') @('--version')) -ne 0) {
+    $redist = Join-Path $InstallDir 'redist\vc_redist.x64.exe'
+    if (-not (Test-Path $redist)) { Fail 'The Visual C++ runtime is missing and the installer has no copy of it.' }
+    Step 'Installing the Microsoft Visual C++ runtime'
+    $p = Start-Process -FilePath $redist -ArgumentList '/install', '/quiet', '/norestart' -Wait -PassThru
+    # 3010: installed, a restart is wanted later; 1638: a newer one is already there.
+    if ($p.ExitCode -notin 0, 3010, 1638) { Fail "Installing the Visual C++ runtime failed ($($p.ExitCode))." }
+}
+if ((Native (Join-Path $pg 'initdb.exe') @('--version')) -ne 0) {
+    Fail 'PostgreSQL could not run on this computer (initdb --version failed).'
+}
+
 # 1. Database -----------------------------------------------------------------
 $dbService = Get-Service -Name 'NKFlowDB' -ErrorAction SilentlyContinue
 if (-not (Test-Path (Join-Path $pgData 'PG_VERSION'))) {
     Step 'Creating the shop database'
+    # A setup that failed half-way may have left an incomplete folder.
+    if (Test-Path $pgData) { Remove-Item $pgData -Recurse -Force }
     $dbPassword = Secret 24
     $pwFile = Join-Path $env:TEMP "nkflow-pw-$PID.txt"
     Set-Content -Path $pwFile -Value $dbPassword -NoNewline -Encoding ascii
@@ -141,20 +160,25 @@ if (Test-Path $envFile) {
 Native 'icacls.exe' @($envFile, '/inheritance:r', '/grant:r', '*S-1-5-32-544:F', '*S-1-5-18:F', '/Q') | Out-Null
 
 # 3. Server service -----------------------------------------------------------
+# Not through sc.exe: Windows PowerShell 5.1 mangles the quotes inside binPath
+# when passing it to a program, and sc.exe then only prints its help.
 $binPath = "`"$server`" -config `"$envFile`""
 if (Get-Service -Name 'NKFlow' -ErrorAction SilentlyContinue) {
     Step 'Updating the NK Flow service'
     Stop-Service NKFlow -Force -ErrorAction SilentlyContinue
-    Native 'sc.exe' @('config', 'NKFlow', 'binPath=', $binPath, 'start=', 'auto', 'depend=', 'NKFlowDB') | Out-Null
+    Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\NKFlow' -Name ImagePath -Value $binPath
+    Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\NKFlow' -Name DependOnService -Value @('NKFlowDB') -Type MultiString
+    Set-Service -Name NKFlow -StartupType Automatic
 } else {
     Step 'Registering the NK Flow service'
-    if ((Native 'sc.exe' @('create', 'NKFlow', 'binPath=', $binPath, 'start=', 'auto', 'depend=', 'NKFlowDB',
-            'DisplayName=', 'NK Flow shop server')) -ne 0) { Fail 'Could not register the NK Flow service.' }
-    Native 'sc.exe' @('description', 'NKFlow', 'Runs the shop''s NK Flow server: the till, stock and the dashboard.') | Out-Null
+    try {
+        New-Service -Name 'NKFlow' -BinaryPathName $binPath -DisplayName 'NK Flow shop server' -StartupType Automatic `
+            -DependsOn 'NKFlowDB' -Description 'Runs the shop''s NK Flow server: the till, stock and the dashboard.' | Out-Null
+    } catch { Fail "Could not register the NK Flow service: $($_.Exception.Message)" }
 }
 # Restart it if it ever stops on its own.
 Native 'sc.exe' @('failure', 'NKFlow', 'reset=', '86400', 'actions=', 'restart/5000/restart/10000/restart/60000') | Out-Null
-Start-Service NKFlow
+try { Start-Service NKFlow } catch { Write-Host "Starting the NKFlow service: $($_.Exception.Message)" }
 
 Step 'Waiting for the server'
 $deadline = (Get-Date).AddSeconds(90)
@@ -163,7 +187,32 @@ do {
     Start-Sleep -Seconds 2
     try { $up = (Invoke-WebRequest -Uri "http://localhost:$Port/healthz" -UseBasicParsing -TimeoutSec 3).StatusCode -eq 200 } catch {}
 } until ($up -or (Get-Date) -gt $deadline)
-if (-not $up) { Fail "The server did not answer. See $(Join-Path $DataDir 'logs\server.log')." }
+if (-not $up) {
+    # Put everything needed to see why into this log.
+    Write-Host '--- Services'
+    Get-Service NKFlow, NKFlowDB -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "$($_.Name): $($_.Status)" }
+    Write-Host '--- Windows service errors'
+    Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager'; StartTime = (Get-Date).AddMinutes(-10) } `
+        -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'NK Flow|NKFlow' } | Select-Object -First 5 |
+        ForEach-Object { Write-Host $_.Message }
+    $serverLog = Join-Path $DataDir 'logs\server.log'
+    if (Test-Path $serverLog) {
+        Write-Host '--- server.log (last lines)'
+        Get-Content $serverLog -Tail 20 | ForEach-Object { Write-Host $_ }
+    }
+    Write-Host '--- Running the server directly for 10 seconds'
+    Stop-Service NKFlow -Force -ErrorAction SilentlyContinue
+    $out = Join-Path $env:TEMP "nkflow-try-$PID.txt"
+    $env:LOG_FILE = $out
+    $p = Start-Process -FilePath $server -ArgumentList '-config', "`"$envFile`"" -NoNewWindow -PassThru `
+        -RedirectStandardOutput "$out.std" -RedirectStandardError "$out.err"
+    if (-not $p.WaitForExit(10000)) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+    Remove-Item Env:\LOG_FILE
+    Start-Sleep -Seconds 1
+    Get-Content $out, "$out.std", "$out.err" -ErrorAction SilentlyContinue | Select-Object -Last 30 | ForEach-Object { Write-Host $_ }
+    Remove-Item $out, "$out.std", "$out.err" -Force -ErrorAction SilentlyContinue
+    Fail 'The server did not start. The reason is just above.'
+}
 
 # The owner account now exists: don't keep its password on disk.
 $settings = Get-Content $envFile | Where-Object { $_ -notlike 'SEED_OWNER_PASSWORD=*' }
