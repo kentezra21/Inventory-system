@@ -1,0 +1,70 @@
+# NK Flow on the VPS: the console, the database every hosted shop uses, and
+# the Cloudflare Tunnel the internet reaches them through. Nothing listens on
+# a public port: the console is published on 127.0.0.1 only, for
+# `tailscale serve`. Hosted shops are added by add-shop.sh, each in its own
+# file under shops/, listed in COMPOSE_FILE in .env. See docs/hosting.md.
+name: nkflow
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: nkflow
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run ./init.sh first}
+      POSTGRES_DB: postgres
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nkflow -d postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    logging: *logging
+
+  control:
+    image: nkflow-backend:local
+    entrypoint: ["/control"]
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      HTTP_ADDR: ":8090"
+      CONTROL_DATABASE_URL: postgres://nkflow:${POSTGRES_PASSWORD}@postgres:5432/nkflow_control?sslmode=disable
+      CONTROL_JWT_SECRET: ${CONTROL_JWT_SECRET:?run ./init.sh first}
+      CONTROL_DEV_EMAIL: ${CONTROL_DEV_EMAIL:-}
+      CONTROL_DEV_PASSWORD: ${CONTROL_DEV_PASSWORD:-}
+      CONTROL_NTFY_URL: ${CONTROL_NTFY_URL:-}
+      CONTROL_NTFY_TOKEN: ${CONTROL_NTFY_TOKEN:-}
+      CONTROL_DOWN_AFTER: ${CONTROL_DOWN_AFTER:-3m}
+      CONTROL_SUPPORT_CONTACT: ${CONTROL_SUPPORT_CONTACT:-}
+      CONTROL_TIMEZONE: ${CONTROL_TIMEZONE:-Africa/Nairobi}
+      CONTROL_FIREBASE_KEY: ${CONTROL_FIREBASE_KEY:-}
+      CONTROL_DOWNLOADS_DIR: /downloads
+      CORS_ORIGINS: ${CONTROL_CORS_ORIGINS:?set CONTROL_CORS_ORIGINS in .env}
+      # Cloudflare sets it on every request; the tunnel is the only way in.
+      TRUSTED_IP_HEADER: CF-Connecting-IP
+    volumes:
+      - ./downloads:/downloads:ro
+      - ./secrets:/secrets:ro
+    ports:
+      - "127.0.0.1:${CONTROL_PORT:-8090}:8090"
+    mem_limit: 256m
+    logging: *logging
+
+  cloudflared:
+    image: cloudflare/cloudflared:2026.5.0
+    command: ["tunnel", "--no-autoupdate", "run"]
+    restart: unless-stopped
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:?set TUNNEL_TOKEN in .env}
+    depends_on: [control]
+    mem_limit: 128m
+    logging: *logging
+
+volumes:
+  pg-data:

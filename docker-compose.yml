@@ -1,6 +1,9 @@
 # Local development stack: Postgres + Go API + Adminer.
 #   cp .env.example .env   # then edit secrets
 #   docker compose up --build
+# Only the shop server (8080, for phones) and the console's shop-facing side
+# (8091, for shop PCs) are reachable from the network; the database, the rest
+# of the console, the web server and Adminer listen on this PC only.
 services:
   db:
     image: postgres:17-alpine
@@ -10,7 +13,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-inventory}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
     ports:
-      - "${DB_PORT:-5432}:5432"
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
     volumes:
       - db-data:/var/lib/postgresql/data
     healthcheck:
@@ -49,6 +52,15 @@ services:
       CONTROL_TOKEN: ${CONTROL_TOKEN:-}
       CONTROL_PUBLIC_KEY: ${CONTROL_PUBLIC_KEY:-}
       SHOP_TIMEZONE: ${SHOP_TIMEZONE:-Africa/Nairobi}
+      # The POS and Inventory apps, handed out at /pos/ and /inventory/ to this
+      # PC and to phones, as an installed shop does. scripts/start-nkflow.ps1
+      # builds them and sets PUBLIC_URL to this PC's Wi-Fi address, for the
+      # "Connect a phone" QR codes.
+      WEB_DIR: /web
+      PUBLIC_URL: ${PUBLIC_URL:-}
+    volumes:
+      - ./apps/pos_app/build/web-shop:/web/pos:ro
+      - ./apps/inventory_app/build/web-shop:/web/inventory:ro
     ports:
       - "${API_PORT:-8080}:8080"
 
@@ -70,7 +82,7 @@ services:
       CONTROL_NTFY_URL: ${CONTROL_NTFY_URL:-}
       CONTROL_NTFY_TOKEN: ${CONTROL_NTFY_TOKEN:-}
       CONTROL_DOWN_AFTER: ${CONTROL_DOWN_AFTER:-3m}
-      CONTROL_SUPPORT_CONTACT: ${CONTROL_SUPPORT_CONTACT:-Contact your NK Flow provider}
+      CONTROL_SUPPORT_CONTACT: ${CONTROL_SUPPORT_CONTACT:-Call or WhatsApp +260774128598 or +260967380230}
       CONTROL_TIMEZONE: ${CONTROL_TIMEZONE:-Africa/Nairobi}
       CORS_ORIGINS: ${CORS_ORIGINS:-*}
       # The installer and Android apps offered on the Get NK Flow page (/get).
@@ -78,26 +90,31 @@ services:
       # Low-stock phone alerts: the Firebase service account key, put in
       # ./secrets (see docs/push-alerts.md), e.g. /secrets/firebase-key.json.
       CONTROL_FIREBASE_KEY: ${CONTROL_FIREBASE_KEY:-}
+      # Shop PCs on the Wi-Fi reach the console through the web server's
+      # port 8091, which sets this header; 8090 itself is this PC's only.
+      TRUSTED_IP_HEADER: X-Real-IP
     volumes:
       - ./installer/out:/downloads:ro
       - ./secrets:/secrets:ro
     ports:
-      - "${CONTROL_PORT:-8090}:8090"
+      - "127.0.0.1:${CONTROL_PORT:-8090}:8090"
 
-  # The three apps built for the browser, for running everything on one PC
-  # ("Start NK Flow"). Build them first: scripts/start-nkflow.ps1 does.
+  # The console app built for the browser ("Start NK Flow"); 5101 and 5102
+  # send old POS and Inventory links on to the shop server; 8091 is the
+  # console's shop-facing side for shop PCs on the same Wi-Fi. Build the apps
+  # first: scripts/start-nkflow.ps1 does.
   web:
     image: nginx:1.27-alpine
     restart: unless-stopped
+    depends_on: [control]
     volumes:
-      - ./apps/pos_app/build/web:/srv/pos:ro
-      - ./apps/inventory_app/build/web:/srv/inventory:ro
       - ./apps/console_app/build/web:/srv/console:ro
       - ./scripts/web.nginx.conf:/etc/nginx/conf.d/default.conf:ro
     ports:
-      - "${POS_WEB_PORT:-5101}:5101"
-      - "${INVENTORY_WEB_PORT:-5102}:5102"
-      - "${CONSOLE_WEB_PORT:-5103}:5103"
+      - "127.0.0.1:${POS_WEB_PORT:-5101}:5101"
+      - "127.0.0.1:${INVENTORY_WEB_PORT:-5102}:5102"
+      - "127.0.0.1:${CONSOLE_WEB_PORT:-5103}:5103"
+      - "${CONSOLE_SHOP_PORT:-8091}:8091"
     profiles: ["apps"]
 
   adminer:
@@ -105,7 +122,7 @@ services:
     restart: unless-stopped
     depends_on: [db]
     ports:
-      - "${ADMINER_PORT:-8081}:8080"
+      - "127.0.0.1:${ADMINER_PORT:-8081}:8080"
     profiles: ["tools"]
 
 volumes:

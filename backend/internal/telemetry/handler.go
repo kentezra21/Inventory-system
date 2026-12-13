@@ -50,7 +50,7 @@ func (h *Handler) Report(w http.ResponseWriter, r *http.Request) error {
 		e := &in.Events[i]
 		e.App = in.App
 		if !e.Kind.Valid() {
-			return httpx.BadRequest(`kind must be "network_error" or "exception"`)
+			return httpx.BadRequest(`kind must be "network_error", "exception" or "user_report"`)
 		}
 		e.Message = strings.TrimSpace(e.Message)
 		if e.Message == "" {

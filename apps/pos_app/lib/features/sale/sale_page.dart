@@ -565,6 +565,8 @@ class _UserMenu extends StatelessWidget {
             children: [Icon(Icons.print_outlined, size: 18), SizedBox(width: 12), Text('Receipt printer')],
           ),
         ),
+        changePasswordMenuItem(context),
+        ...helpMenuItems(context),
         PopupMenuItem(
           onTap: onLogout,
           child: const Row(children: [Icon(Icons.logout, size: 18), SizedBox(width: 12), Text('Sign out')]),

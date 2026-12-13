@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -57,6 +58,14 @@ type Config struct {
 	// server hands out itself, as the Windows installer sets it up. Empty
 	// serves only the API.
 	WebDir string
+	// TrustedIPHeader is the header a proxy in front of the server sets to
+	// the client's address (CF-Connecting-IP behind Cloudflare Tunnel). Empty
+	// uses the connection's address. See httpx.ClientIPFrom.
+	TrustedIPHeader string
+	// PublicURL is where phones reach a hosted shop, e.g.
+	// https://shop.example.com. "Connect a phone" shows it instead of the
+	// machine's own network addresses. Empty on a shop's PC.
+	PublicURL string
 }
 
 func Load() (Config, error) {
@@ -74,6 +83,8 @@ func Load() (Config, error) {
 		ControlToken:      os.Getenv("CONTROL_TOKEN"),
 		ControlPublicKey:  strings.TrimSpace(os.Getenv("CONTROL_PUBLIC_KEY")),
 		WebDir:            os.Getenv("WEB_DIR"),
+		TrustedIPHeader:   strings.TrimSpace(os.Getenv("TRUSTED_IP_HEADER")),
+		PublicURL:         strings.TrimRight(strings.TrimSpace(os.Getenv("PUBLIC_URL")), "/"),
 	}
 
 	var err error
@@ -101,6 +112,12 @@ func Load() (Config, error) {
 	}
 	if len(cfg.JWTSecret) < 32 {
 		return cfg, errors.New("JWT_SECRET must be at least 32 characters")
+	}
+	if cfg.PublicURL != "" {
+		u, err := url.Parse(cfg.PublicURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || (u.Path != "" && u.Path != "/") {
+			return cfg, errors.New("PUBLIC_URL must be an address like https://shop.example.com")
+		}
 	}
 	return cfg, nil
 }

@@ -64,8 +64,15 @@ class DemoBackend implements HttpClientAdapter {
   /// Devices set up for scanning: device id → name.
   final captureDevices = <String, String>{};
 
+  /// Staff a manager allowed to scan: user id → allowed. They share the slots.
+  final scanStaff = <String, bool>{};
+  int get _slotsUsed => captureDevices.length + scanStaff.values.where((v) => v).length;
+
   /// Phones registered for low-stock alerts.
   final pushDevices = <String>{};
+
+  /// Staff whose password a manager reset, in order: user ids.
+  final passwordResets = <String>[];
 
   /// Stock capture mode. On by default for an unmanaged demo so stock can be
   /// entered straight away; off when acting as a shop on a plan.
@@ -151,11 +158,38 @@ class DemoBackend implements HttpClientAdapter {
       return _session('cashier');
     }
 
+    // Demo owners reset with any 12-character code except AAAA-AAAA-AAAA.
+    if (method == 'POST' && path == '/auth/owner-reset') {
+      final code = (body['code'] ?? '').toString().toUpperCase().replaceAll(RegExp('[^A-Z0-9]'), '');
+      final local = (body['email'] ?? '').toString().split('@').first.toLowerCase();
+      if ((body['new_password'] ?? '').toString().length < 8) {
+        return _error(400, 'bad_request', 'Choose a password of at least 8 characters.');
+      }
+      if (local == 'cashier' || local == 'clerk' || local == 'manager') {
+        return _error(400, 'not_owner', 'That email isn’t the owner’s account in this shop.');
+      }
+      if (code.length != 12 || code == 'AAAAAAAAAAAA') {
+        return _error(400, 'invalid_code', 'That reset code isn’t right, or has been used. Ask NK Flow for a new one.');
+      }
+      return _session('owner');
+    }
+
     final role = _roleFromToken(options.headers['Authorization']?.toString().replaceFirst('Bearer ', ''));
     if (role == null) return _error(401, 'unauthorized', 'missing or invalid token');
 
     if (method == 'GET' && path == '/me') return _json(200, _user(role));
-    if (method == 'GET' && path == '/license') return _json(200, _license(options.headers['X-Device-Id']?.toString()));
+    // Demo sign-in takes any password, so any current password is right.
+    if (method == 'POST' && path == '/auth/password') {
+      final next = (body['new_password'] ?? '').toString();
+      if (next.length < 8) return _error(400, 'bad_request', 'Choose a password of at least 8 characters.');
+      if (next == body['current_password']) {
+        return _error(400, 'bad_request', 'Choose a password different from your current one.');
+      }
+      return _session(role);
+    }
+    if (method == 'GET' && path == '/license') {
+      return _json(200, _license(options.headers['X-Device-Id']?.toString(), role));
+    }
     if (path == '/activation') {
       if (method == 'POST') {
         if (role != 'owner' && role != 'admin') return _forbidden();
@@ -174,7 +208,7 @@ class DemoBackend implements HttpClientAdapter {
       if (role != 'owner' && role != 'admin' && role != 'manager') return _forbidden();
       final device = options.headers['X-Device-Id']?.toString() ?? '';
       if (method == 'POST') {
-        if (!captureDevices.containsKey(device) && _maxDevices > 0 && captureDevices.length >= _maxDevices) {
+        if (!captureDevices.containsKey(device) && _maxDevices > 0 && _slotsUsed >= _maxDevices) {
           return _error(
             409,
             'device_limit',
@@ -188,6 +222,7 @@ class DemoBackend implements HttpClientAdapter {
       }
       return _json(200, {
         'max': _maxDevices,
+        'used': _slotsUsed,
         'items': [
           for (final MapEntry(:key, :value) in captureDevices.entries)
             {
@@ -495,6 +530,7 @@ class DemoBackend implements HttpClientAdapter {
     'active': _activeStaff['demo-$role'] ?? true,
     'created_at': '2026-01-01T00:00:00Z',
     'inventory_access': inventoryAccess['demo-$role'] ?? false,
+    'can_scan': scanStaff['demo-$role'] ?? false,
   };
 
   // Staff -------------------------------------------------------------------
@@ -538,8 +574,30 @@ class DemoBackend implements HttpClientAdapter {
       if (role == by) return _error(400, 'bad_request', 'You can’t change your own account here.');
       if (!allowed) return _error(403, 'forbidden', 'Only the owner can change a manager’s account.');
       if (body['inventory_access'] is bool && role == 'cashier') inventoryAccess[id] = body['inventory_access'] as bool;
+      if (body['can_scan'] is bool) {
+        final on = body['can_scan'] as bool;
+        if (on && !(scanStaff[id] ?? false) && _maxDevices > 0 && _slotsUsed >= _maxDevices) {
+          return _error(
+            409,
+            'device_limit',
+            'All scanning slots are in use. Turn scanning off for someone else, remove a device, or upgrade to add more.',
+          );
+        }
+        scanStaff[id] = on;
+      }
       if (body['active'] is bool) _activeStaff[id] = body['active'] as bool;
       return _json(200, _user(role));
+    }
+    if (method == 'POST' && segments.length == 3 && segments[2] == 'password') {
+      final role = segments[1].replaceFirst('demo-', '');
+      if (role == by) return _error(400, 'bad_request', 'Change your own password from your account menu.');
+      final allowed = role == 'cashier' || role == 'stock_clerk' || (role == 'manager' && owner);
+      if (!allowed) return _error(403, 'forbidden', 'Only the owner can reset a manager’s password.');
+      if ((body['new_password'] ?? '').toString().length < 8) {
+        return _error(400, 'bad_request', 'Choose a password of at least 8 characters.');
+      }
+      passwordResets.add(segments[1]);
+      return ResponseBody.fromString('', 204);
     }
     return _error(404, 'not_found', 'not found');
   }
@@ -1676,7 +1734,7 @@ class DemoBackend implements HttpClientAdapter {
     _ => 0,
   };
 
-  Map<String, dynamic> _license(String? device) {
+  Map<String, dynamic> _license(String? device, String role) {
     final managed = plan != null;
     final pro = plan != 'basic';
     final today = DateTime.now();
@@ -1737,8 +1795,11 @@ class DemoBackend implements HttpClientAdapter {
         {'key': 'staff_hours', 'label': 'Worker hours'},
         {'key': 'barcode_labels', 'label': 'Barcode labels'},
       ],
-      'device': {'id': device, 'capture': _maxDevices == 0 || captureDevices.containsKey(device)},
-      'devices': {'used': captureDevices.length, 'max': _maxDevices},
+      'device': {
+        'id': device,
+        'capture': _maxDevices == 0 || captureDevices.containsKey(device) || (scanStaff['demo-$role'] ?? false),
+      },
+      'devices': {'used': _slotsUsed, 'max': _maxDevices},
     };
   }
 

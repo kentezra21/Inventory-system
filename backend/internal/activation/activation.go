@@ -265,6 +265,50 @@ func (s *Service) Activate(ctx context.Context, by uuid.UUID, code string) (Stat
 	return s.Status(ctx)
 }
 
+// RedeemOwnerReset has the control plane check, and use up, an owner
+// password reset code the developer issued for this shop. Its errors are
+// ready to show the owner: invalid_code, code_expired, rate_limited,
+// not_connected or control_unreachable. None is a 401, which the apps take
+// to mean their session ended.
+func (s *Service) RedeemOwnerReset(ctx context.Context, code string) error {
+	url, token := s.Connection()
+	if url == "" || token == "" {
+		return &httpx.Error{Status: http.StatusConflict, Code: "not_connected",
+			Message: "This shop isn’t connected to NK Flow, so a reset code can’t be checked. Call NK Flow for help."}
+	}
+	body, _ := json.Marshal(map[string]string{"code": code})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url+"/control/v1/ingest/owner-reset", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+	res, err := s.client.Do(req)
+	if err != nil {
+		slog.Warn("owner reset: control plane unreachable", "err", err)
+		return &httpx.Error{Status: http.StatusServiceUnavailable, Code: "control_unreachable",
+			Message: "Couldn’t reach NK Flow to check the code. Check the internet connection and try again."}
+	}
+	defer res.Body.Close()
+	if res.StatusCode == http.StatusNoContent {
+		return nil
+	}
+	raw, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	var e struct {
+		Error *httpx.Error `json:"error"`
+	}
+	switch {
+	case res.StatusCode == http.StatusUnauthorized:
+		return &httpx.Error{Status: http.StatusConflict, Code: "not_connected",
+			Message: "This shop is no longer connected to NK Flow. Call NK Flow for help."}
+	case res.StatusCode < 500 && json.Unmarshal(raw, &e) == nil && e.Error != nil:
+		e.Error.Status = res.StatusCode
+		return e.Error
+	}
+	return &httpx.Error{Status: http.StatusBadGateway, Code: "control_error",
+		Message: fmt.Sprintf("NK Flow couldn’t check the code right now (%s). Try again shortly.", res.Status)}
+}
+
 // Handlers -------------------------------------------------------------------
 
 // GetStatus is GET /activation (any signed-in user).

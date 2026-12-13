@@ -22,7 +22,7 @@ func TestServesAppsWithInAppRoutes(t *testing.T) {
 	}
 	r := chi.NewRouter()
 	Mount(r, dir)
-	r.Method(http.MethodGet, "/api/v1/connect", Connect("8080"))
+	r.Method(http.MethodGet, "/api/v1/connect", Connect("8080", ""))
 	srv := httptest.NewServer(r)
 	defer srv.Close()
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -68,5 +68,17 @@ func TestServesAppsWithInAppRoutes(t *testing.T) {
 		if !strings.HasPrefix(u, "http://") || !strings.HasSuffix(u, ":8080") {
 			t.Fatalf("url %q", u)
 		}
+	}
+}
+
+// A hosted shop shows its public address, not the container's private ones.
+func TestConnectShowsPublicURL(t *testing.T) {
+	rec := httptest.NewRecorder()
+	Connect("8080", "https://duka.example.com").ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	var out struct {
+		URLs []string `json:"urls"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || len(out.URLs) != 1 || out.URLs[0] != "https://duka.example.com" {
+		t.Fatalf("connect: %d %s", rec.Code, rec.Body)
 	}
 }

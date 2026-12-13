@@ -38,6 +38,9 @@ class DemoControl implements HttpClientAdapter {
   /// Alerts "sent" by the test-alert button.
   int testAlerts = 0;
 
+  /// Shops an owner reset code was made for, in order.
+  final ownerResets = <String>[];
+
   String _iso(DateTime t) => t.toUtc().toIso8601String();
 
   /// A sign-up code for [shop], recorded on it the way the control plane does.
@@ -408,6 +411,16 @@ class DemoControl implements HttpClientAdapter {
         final s = _shops.where((s) => s['id'] == id).firstOrNull;
         if (s == null) return _err(404, 'installation not found');
         return _json(200, _newCode(s));
+      case ('POST', ['installations', final id, 'owner-reset']):
+        final s = _shops.where((s) => s['id'] == id).firstOrNull;
+        if (s == null) return _err(404, 'installation not found');
+        final code = _newCode({})['signup_code'] as String;
+        ownerResets.add(id);
+        return _json(200, {
+          'reset_code': code,
+          'expires_at': _iso(DateTime.now().add(const Duration(hours: 24))),
+          'hint': code.substring(code.length - 4),
+        });
       case ('POST', ['installations', final id, 'dismiss-copy-warning']):
         final s = _shops.where((s) => s['id'] == id).firstOrNull;
         if (s == null) return _err(404, 'installation not found');

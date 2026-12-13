@@ -67,11 +67,17 @@ func serve(w http.ResponseWriter, r *http.Request, root, rel string) {
 
 // Connect is GET /api/v1/connect: the addresses phones and tablets on the
 // shop's network can reach this server at, for the "Connect a phone" QR code.
-func Connect(port string) httpx.HandlerFunc {
+// A hosted shop has one, publicURL; its machine's own addresses are private
+// to the server it runs on.
+func Connect(port, publicURL string) httpx.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) error {
 		urls := []string{}
-		for _, ip := range lanAddresses() {
-			urls = append(urls, "http://"+net.JoinHostPort(ip, port))
+		if publicURL != "" {
+			urls = append(urls, publicURL)
+		} else {
+			for _, ip := range lanAddresses() {
+				urls = append(urls, "http://"+net.JoinHostPort(ip, port))
+			}
 		}
 		return httpx.JSON(w, http.StatusOK, map[string]any{"urls": urls, "port": port})
 	}

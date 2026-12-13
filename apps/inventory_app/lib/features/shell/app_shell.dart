@@ -320,6 +320,12 @@ class _UserCard extends StatelessWidget {
               style: const ButtonStyle(visualDensity: VisualDensity.compact),
               itemBuilder: _settingsItems,
             ),
+          PopupMenuButton<void>(
+            tooltip: 'Account and help',
+            icon: const Icon(Icons.help_outline, size: 18),
+            style: const ButtonStyle(visualDensity: VisualDensity.compact),
+            itemBuilder: (context) => [changePasswordMenuItem(context), ...helpMenuItems(context)],
+          ),
           IconButton(
             tooltip: 'Sign out',
             visualDensity: VisualDensity.compact,
@@ -356,6 +362,8 @@ class _UserMenu extends StatelessWidget {
           ),
         ),
         if (user.role.canViewDashboard) ..._settingsItems(context),
+        changePasswordMenuItem(context),
+        ...helpMenuItems(context),
         const PopupMenuDivider(),
         PopupMenuItem(
           onTap: onLogout,

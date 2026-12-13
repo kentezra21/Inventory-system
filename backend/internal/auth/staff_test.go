@@ -33,7 +33,7 @@ func TestJoinCode(t *testing.T) {
 }
 
 func TestJoinLimiter(t *testing.T) {
-	l := newJoinLimiter()
+	l := newAttemptLimiter(8)
 	now := time.Now()
 	for range 8 {
 		l.fail("ip", now)
@@ -99,21 +99,64 @@ func TestJoinAndStockAccess(t *testing.T) {
 		t.Fatal("employee has stock access without Inventory access")
 	}
 	on := true
-	if _, err := s.UpdateEmployee(ctx, RoleManager, u.ID, &on, nil); err != nil {
+	if _, err := s.UpdateEmployee(ctx, RoleManager, u.ID, &on, nil, nil, 0); err != nil {
 		t.Fatal(err)
 	}
 	if ok, _ := s.HasStockAccess(ctx, p); !ok {
 		t.Fatal("employee has no stock access with Inventory access")
 	}
 	off := false
-	if _, err := s.UpdateEmployee(ctx, RoleManager, u.ID, nil, &off); err != nil {
+	if _, err := s.UpdateEmployee(ctx, RoleManager, u.ID, nil, &off, nil, 0); err != nil {
 		t.Fatal(err)
 	}
 	if ok, _ := s.HasStockAccess(ctx, p); ok {
 		t.Fatal("disabled employee still has stock access")
 	}
-	if _, err := s.UpdateEmployee(ctx, RoleManager, mgr.ID, nil, &off); !errors.Is(err, ErrNotAllowed) {
+	if _, err := s.UpdateEmployee(ctx, RoleManager, mgr.ID, nil, &off, nil, 0); !errors.Is(err, ErrNotAllowed) {
 		t.Fatalf("a manager disabling a manager: %v", err)
+	}
+}
+
+func TestScanningStaffShareSlots(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	mk := func(role Role) User {
+		u, err := s.CreateUser(ctx, uuid.NewString()+"@test.local", "Person", "password1", role)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u
+	}
+	a, b := mk(RoleCashier), mk(RoleCashier)
+	// Other tests share this database and may leave devices registered.
+	var base int
+	if err := s.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM capture_devices) + (SELECT count(*) FROM users WHERE can_scan AND active)`).
+		Scan(&base); err != nil {
+		t.Fatal(err)
+	}
+	limit := base + 1
+	on := true
+	u, err := s.UpdateEmployee(ctx, RoleManager, a.ID, nil, nil, &on, limit)
+	if err != nil || !u.CanScan {
+		t.Fatalf("first scanner on a one free slot: %+v %v", u, err)
+	}
+	if _, err := s.UpdateEmployee(ctx, RoleManager, b.ID, nil, nil, &on, limit); !errors.Is(err, ErrScanLimit) {
+		t.Fatalf("second scanner on a one free slot: %v", err)
+	}
+	// Someone who already scans can be saved again, and slots free up when scanning goes off.
+	if _, err := s.UpdateEmployee(ctx, RoleManager, a.ID, nil, nil, &on, limit); err != nil {
+		t.Fatalf("saving an existing scanner: %v", err)
+	}
+	off := false
+	if _, err := s.UpdateEmployee(ctx, RoleManager, a.ID, nil, nil, &off, limit); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateEmployee(ctx, RoleManager, b.ID, nil, nil, &on, limit); err != nil {
+		t.Fatalf("scanner after a slot freed: %v", err)
+	}
+	// Other tests share this database, so give the slot back.
+	if _, err := s.UpdateEmployee(ctx, RoleManager, b.ID, nil, nil, &off, limit); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -141,10 +184,10 @@ func TestManagerJoinCode(t *testing.T) {
 		t.Fatalf("joined as %s", m.Role)
 	}
 	off := false
-	if _, err := s.UpdateEmployee(ctx, RoleOwner, m.ID, nil, &off); err != nil {
+	if _, err := s.UpdateEmployee(ctx, RoleOwner, m.ID, nil, &off, nil, 0); err != nil {
 		t.Fatalf("the owner disabling a manager: %v", err)
 	}
-	if _, err := s.UpdateEmployee(ctx, RoleAdmin, owner.ID, nil, &off); !errors.Is(err, ErrNotAllowed) {
+	if _, err := s.UpdateEmployee(ctx, RoleAdmin, owner.ID, nil, &off, nil, 0); !errors.Is(err, ErrNotAllowed) {
 		t.Fatalf("disabling the owner: %v", err)
 	}
 }

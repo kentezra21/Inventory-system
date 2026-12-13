@@ -27,6 +27,7 @@ class User {
     required this.active,
     required this.createdAt,
     this.inventoryAccess = false,
+    this.canScan = false,
   });
 
   factory User.fromJson(Map<String, dynamic> json) => _$UserFromJson(json);
@@ -43,6 +44,11 @@ class User {
   @JsonKey(defaultValue: false)
   final bool inventoryAccess;
 
+  /// Someone a manager has allowed to scan barcodes and enter stock on any
+  /// device they sign in on (within the plan's scanning slots).
+  @JsonKey(defaultValue: false)
+  final bool canScan;
+
   /// An employee: sells at the till, and nothing else unless allowed.
   bool get isEmployee => role == Role.cashier;
 
@@ -52,7 +58,7 @@ class User {
   /// Whether this person may enter stock (still only while capture is on).
   bool get canEnterStock => role.canManageCatalog || inventoryAccess;
 
-  User copyWith({bool? inventoryAccess, bool? active}) => User(
+  User copyWith({bool? inventoryAccess, bool? active, bool? canScan}) => User(
     id: id,
     email: email,
     name: name,
@@ -60,6 +66,7 @@ class User {
     active: active ?? this.active,
     createdAt: createdAt,
     inventoryAccess: inventoryAccess ?? this.inventoryAccess,
+    canScan: canScan ?? this.canScan,
   );
 
   Map<String, dynamic> toJson() => _$UserToJson(this);

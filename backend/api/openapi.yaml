@@ -111,6 +111,34 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/User" }
 
+  /api/v1/auth/password:
+    post:
+      summary: Change your own password
+      tags: [auth]
+      description: |
+        Any signed-in user. Every other device they're signed in on is signed out (their refresh
+        tokens stop working; access tokens already issued run out within 15 minutes), and this
+        device gets a new session in the reply. A wrong current password answers 400
+        `wrong_password`, not 401; 8 of them for one account in 15 minutes answer 429.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_password, new_password]
+              properties:
+                current_password: { type: string }
+                new_password: { type: string, minLength: 8, maxLength: 72 }
+      responses:
+        "200":
+          description: Password changed; new tokens for this device
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TokenResponse" }
+        "400": { description: "`wrong_password`, or the new password is too short, too long or the same" }
+        "429": { description: "`rate_limited`" }
+
   /api/v1/license:
     get:
       summary: The shop's plan and billing, and whether this device may scan
@@ -281,6 +309,31 @@ paths:
       responses:
         "200": { description: The employee, content: { application/json: { schema: { $ref: "#/components/schemas/User" } } } }
         "404": { description: No employee with that id }
+
+  /api/v1/staff/{id}/password:
+    post:
+      summary: Give someone who forgot their password a new one (owner, admin, manager)
+      tags: [staff]
+      description: |
+        Managers reset employees' and stock clerks' passwords; the owner and admins also managers'
+        (403 `forbidden` otherwise). Nobody resets their own here: that's `POST /auth/password`.
+        The person is signed out everywhere. A disabled account stays disabled.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [new_password]
+              properties:
+                new_password: { type: string, minLength: 8, maxLength: 72 }
+      responses:
+        "204": { description: Password changed }
+        "400": { description: Your own account, or the password is too short or too long }
+        "403": { description: Not someone you may manage }
+        "404": { description: No one with that id }
 
   /api/v1/staff/invites:
     post:

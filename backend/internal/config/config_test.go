@@ -33,3 +33,25 @@ func TestLoadFile(t *testing.T) {
 		t.Fatal("a line without = should fail")
 	}
 }
+
+func TestPublicURL(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://x@localhost/x")
+	t.Setenv("JWT_SECRET", "0123456789abcdef0123456789abcdef")
+	for in, want := range map[string]string{
+		"":                            "",
+		" https://duka.example.com/ ": "https://duka.example.com",
+		"http://192.168.1.20:8080":    "http://192.168.1.20:8080",
+	} {
+		t.Setenv("PUBLIC_URL", in)
+		cfg, err := Load()
+		if err != nil || cfg.PublicURL != want {
+			t.Errorf("PUBLIC_URL=%q: got %q, %v; want %q", in, cfg.PublicURL, err, want)
+		}
+	}
+	for _, in := range []string{"duka.example.com", "ftp://duka.example.com", "https://duka.example.com/pos"} {
+		t.Setenv("PUBLIC_URL", in)
+		if _, err := Load(); err == nil {
+			t.Errorf("PUBLIC_URL=%q should be refused", in)
+		}
+	}
+}

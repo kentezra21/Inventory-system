@@ -44,6 +44,8 @@ go run ./cmd/api
 | `REFRESH_TOKEN_TTL` | `720h` | 30 days |
 | `CORS_ORIGINS` | `*` | Comma-separated. Set real origins in production (needed by Flutter web). |
 | `SEED_OWNER_EMAIL` / `SEED_OWNER_PASSWORD` | empty | First owner account |
+| `TRUSTED_IP_HEADER` | empty | Behind a proxy that is the only way in: the header it sets to the client's address, e.g. `CF-Connecting-IP` for Cloudflare Tunnel. Empty uses the connection's address. Used by sign-in limits. Also read by the control plane. |
+| `PUBLIC_URL` | empty | A hosted shop's address, e.g. `https://duka.example.com`. "Connect a phone" shows it instead of the machine's network addresses. |
 
 ## Tests
 

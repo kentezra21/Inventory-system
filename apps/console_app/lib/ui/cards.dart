@@ -268,11 +268,19 @@ class ErrorKindIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colour = group.isNetwork ? StatusColors.warn(context) : StatusColors.down(context);
+    final colour = group.isNetwork || group.isReport ? StatusColors.warn(context) : StatusColors.down(context);
     return Container(
       padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(color: colour.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(8)),
-      child: Icon(group.isNetwork ? Icons.wifi_off_rounded : Icons.bug_report_outlined, size: 18, color: colour),
+      child: Icon(
+        group.isNetwork
+            ? Icons.wifi_off_rounded
+            : group.isReport
+            ? Icons.flag_outlined
+            : Icons.bug_report_outlined,
+        size: 18,
+        color: colour,
+      ),
     );
   }
 }

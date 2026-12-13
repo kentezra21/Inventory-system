@@ -61,15 +61,15 @@ func RequireCaptureDevice(m *Manager) func(http.Handler) http.Handler {
 				next.ServeHTTP(w, r)
 				return
 			}
-			ok, err := m.isCaptureDevice(r.Context(), r.Header.Get(DeviceHeader))
+			ok, err := m.mayCapture(r.Context(), r)
 			if err != nil {
 				httpx.WriteError(w, r, err)
 				return
 			}
 			if !ok {
 				httpx.WriteError(w, r, &httpx.Error{Status: http.StatusForbidden, Code: "not_capture_device",
-					Message: "This device isn't set up for scanning and stock entry. A manager can set it up, " +
-						"or use a device that is."})
+					Message: "You aren't set up for scanning and stock entry. A manager can allow you, " +
+						"or use a device that is set up."})
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -97,6 +97,27 @@ func (m *Manager) isCaptureDevice(ctx context.Context, id string) (bool, error) 
 	return tag.RowsAffected() == 1, nil
 }
 
+// isCaptureStaff is whether the user may scan wherever they sign in.
+func (m *Manager) isCaptureStaff(ctx context.Context, id uuid.UUID) (bool, error) {
+	var ok bool
+	err := m.pool.QueryRow(ctx, `SELECT can_scan AND active FROM users WHERE id = $1`, id).Scan(&ok)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return ok, err
+}
+
+// mayCapture is whether the request may scan and enter stock: from a
+// registered device, or by a person a manager allowed to scan.
+func (m *Manager) mayCapture(ctx context.Context, r *http.Request) (bool, error) {
+	if p, ok := auth.PrincipalFrom(ctx); ok {
+		if yes, err := m.isCaptureStaff(ctx, p.UserID); err != nil || yes {
+			return yes, err
+		}
+	}
+	return m.isCaptureDevice(ctx, r.Header.Get(DeviceHeader))
+}
+
 func (m *Manager) Devices(ctx context.Context) ([]Device, error) {
 	rows, err := m.pool.Query(ctx, `
 		SELECT device_id, name, platform, created_at, last_seen_at FROM capture_devices ORDER BY created_at`)
@@ -113,10 +134,12 @@ func (m *Manager) Devices(ctx context.Context) ([]Device, error) {
 	return items, err
 }
 
-// DeviceCount is how many scanning devices are registered.
+// DeviceCount is how many scanning slots are in use: registered devices and
+// the staff allowed to scan.
 func (m *Manager) DeviceCount(ctx context.Context) (int, error) {
 	var n int
-	return n, m.pool.QueryRow(ctx, `SELECT count(*) FROM capture_devices`).Scan(&n)
+	return n, m.pool.QueryRow(ctx, `
+		SELECT (SELECT count(*) FROM capture_devices) + (SELECT count(*) FROM users WHERE can_scan AND active)`).Scan(&n)
 }
 
 var errDeviceLimit = errors.New("device limit reached")
@@ -138,7 +161,11 @@ func (m *Manager) claim(ctx context.Context, id, name, platform string, by uuid.
 		Scan(&exists, &n); err != nil {
 		return err
 	}
-	if !exists && limit > 0 && n >= limit {
+	var staff int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM users WHERE can_scan AND active`).Scan(&staff); err != nil {
+		return err
+	}
+	if !exists && limit > 0 && n+staff >= limit {
 		return errDeviceLimit
 	}
 	if _, err := tx.Exec(ctx, `
@@ -182,7 +209,11 @@ func (h *Handler) Devices(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return httpx.JSON(w, http.StatusOK, map[string]any{"items": items, "max": h.m.State().MaxCaptureDevices})
+	used, err := h.m.DeviceCount(r.Context())
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, map[string]any{"items": items, "max": h.m.State().MaxCaptureDevices, "used": used})
 }
 
 // Claim is POST /devices: a manager sets up the device they're using for

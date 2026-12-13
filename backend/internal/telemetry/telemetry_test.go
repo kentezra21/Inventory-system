@@ -147,3 +147,14 @@ func (f *fakeLicensing) State() license.State {
 func (f *fakeLicensing) Save(context.Context, license.Signed) error { f.saved++; return nil }
 func (f *fakeLicensing) DeviceCount(context.Context) (int, error)   { return 2, nil }
 func (f *fakeLicensing) Persist(context.Context)                    {}
+
+func TestUserReportsAreAKind(t *testing.T) {
+	for _, k := range []Kind{KindNetwork, KindException, KindReport} {
+		if !k.Valid() {
+			t.Errorf("%q should be valid", k)
+		}
+	}
+	if Kind("other").Valid() {
+		t.Error("an unknown kind was accepted")
+	}
+}

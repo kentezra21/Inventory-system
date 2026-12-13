@@ -14,6 +14,7 @@ User _$UserFromJson(Map<String, dynamic> json) => User(
   active: json['active'] as bool,
   createdAt: DateTime.parse(json['created_at'] as String),
   inventoryAccess: json['inventory_access'] as bool? ?? false,
+  canScan: json['can_scan'] as bool? ?? false,
 );
 
 Map<String, dynamic> _$UserToJson(User instance) => <String, dynamic>{
@@ -24,6 +25,7 @@ Map<String, dynamic> _$UserToJson(User instance) => <String, dynamic>{
   'active': instance.active,
   'created_at': instance.createdAt.toIso8601String(),
   'inventory_access': instance.inventoryAccess,
+  'can_scan': instance.canScan,
 };
 
 const _$RoleEnumMap = {

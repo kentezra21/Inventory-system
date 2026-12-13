@@ -139,6 +139,15 @@ class TelemetryReporter {
     }
   }
 
+  /// Sends something a person typed, at once. True when the shop's server
+  /// has it; false when it's kept to send once the device is connected.
+  Future<bool> reportIssue(String text) async {
+    final message = text.length > 500 ? text.substring(0, 500) : text;
+    _add('user_report', message);
+    await flush();
+    return !_pending.containsKey('user_report|$message');
+  }
+
   void _add(String kind, String message) {
     final now = _clock().toUtc();
     final key = '$kind|$message';

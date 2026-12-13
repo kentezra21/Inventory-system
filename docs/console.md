@@ -81,6 +81,7 @@ the entrypoint `/control`, put it behind HTTPS (Caddy or similar), and set:
 | `CONTROL_NTFY_URL`, `CONTROL_NTFY_TOKEN` | phone alerts |
 | `CONTROL_DOWN_AFTER` | silence before a shop counts as down (default `3m`, minimum `1m`) |
 | `CORS_ORIGINS` | allowed origins for the web console |
+| `TRUSTED_IP_HEADER` | behind Cloudflare Tunnel: `CF-Connecting-IP`, so sign-in and sign-up code limits see the real address ([hosting.md](hosting.md)) |
 
 ## Security
 
@@ -102,6 +103,8 @@ the entrypoint `/control`, put it behind HTTPS (Caddy or similar), and set:
 | `GET/POST /control/v1/installations` | developer | list shops / add one (returns its sign-up code once) |
 | `GET/PATCH/DELETE /control/v1/installations/{id}` | developer | detail with uptime, 30 days, incidents, errors |
 | `POST /control/v1/installations/{id}/signup-code` | developer | new sign-up code (earlier unused ones stop working) |
+| `POST /control/v1/installations/{id}/owner-reset` | developer | one-time code for an owner who forgot their password (24 hours) |
+| `POST /control/v1/ingest/owner-reset` | shop token | the shop checks and uses up an owner's reset code; alerts the developer |
 | `POST /control/v1/installations/{id}/dismiss-copy-warning` | developer | clear a "two servers" warning |
 | `POST /control/v1/installations/{id}/token` | developer | new token, for connecting a server by hand |
 | `GET /control/v1/incidents`, `GET /control/v1/errors` | developer | outage and error lists with filters |

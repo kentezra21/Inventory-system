@@ -5,7 +5,6 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"log/slog"
-	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -35,7 +34,15 @@ type Handler struct {
 	// pusher delivers shops' phone alerts; nil until Firebase is set up.
 	pusher Pusher
 	pushes pushLimiter
+	// ipHeader is the header a proxy sets to the client's address; empty
+	// uses the connection's. See httpx.ClientIPFrom.
+	ipHeader string
 }
+
+// WithTrustedIPHeader reads clients' addresses, for rate limits, from the
+// header a proxy in front of the control plane sets (CF-Connecting-IP behind
+// Cloudflare Tunnel). Only when the proxy is the only way in.
+func WithTrustedIPHeader(header string) Option { return func(h *Handler) { h.ipHeader = header } }
 
 // LicenseConfig is how the control plane signs entitlements.
 type LicenseConfig struct {
@@ -59,7 +66,7 @@ func NewServer(pool *pgxpool.Pool, store *Store, tokens *Tokens, notifier Notifi
 	}
 
 	r := chi.NewRouter()
-	r.Use(middleware.RequestID, middleware.RealIP, middleware.Recoverer)
+	r.Use(middleware.RequestID, httpx.ClientIPFrom(hd.ipHeader), middleware.Recoverer)
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins: corsOrigins,
 		AllowedMethods: []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
@@ -86,6 +93,7 @@ func NewServer(pool *pgxpool.Pool, store *Store, tokens *Tokens, notifier Notifi
 		// Shops' servers authenticate with their installation token.
 		r.Method(http.MethodPost, "/ingest/heartbeat", h(hd.Heartbeat))
 		r.Method(http.MethodPost, "/ingest/push", h(hd.Push))
+		r.Method(http.MethodPost, "/ingest/owner-reset", h(hd.RedeemOwnerReset))
 		// A new shop's server trades its sign-up code for a token.
 		r.Method(http.MethodPost, "/activate", h(hd.Activate))
 
@@ -100,6 +108,7 @@ func NewServer(pool *pgxpool.Pool, store *Store, tokens *Tokens, notifier Notifi
 			r.Method(http.MethodDelete, "/installations/{id}", h(hd.Delete))
 			r.Method(http.MethodPost, "/installations/{id}/token", h(hd.Rotate))
 			r.Method(http.MethodPost, "/installations/{id}/signup-code", h(hd.NewCode))
+			r.Method(http.MethodPost, "/installations/{id}/owner-reset", h(hd.NewOwnerReset))
 			r.Method(http.MethodPost, "/installations/{id}/dismiss-copy-warning", h(hd.DismissClone))
 			r.Method(http.MethodPut, "/installations/{id}/subscription", h(hd.SetSubscription))
 			r.Method(http.MethodPost, "/installations/{id}/payments", h(hd.RecordPayment))
@@ -146,13 +155,7 @@ func (hd *Handler) Login(w http.ResponseWriter, r *http.Request) error {
 	return httpx.JSON(w, http.StatusOK, map[string]any{"access_token": tok, "expires_at": exp, "developer": d})
 }
 
-func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
-}
+func clientIP(r *http.Request) string { return httpx.ClientIP(r) }
 
 func (hd *Handler) Me(w http.ResponseWriter, r *http.Request) error {
 	id, _ := developerFrom(r.Context())
@@ -432,7 +435,7 @@ func (hd *Handler) Errors(w http.ResponseWriter, r *http.Request) error {
 	q := r.URL.Query()
 	f := ErrorFilter{InstallationID: id, Kind: q.Get("kind"), App: q.Get("app"), Days: days, Limit: limit}
 	if f.Kind != "" && !telemetry.Kind(f.Kind).Valid() {
-		return httpx.BadRequest(`kind must be "network_error" or "exception"`)
+		return httpx.BadRequest(`kind must be "network_error", "exception" or "user_report"`)
 	}
 	if f.App != "" && !telemetry.App(f.App).Valid() {
 		return httpx.BadRequest(`app must be "pos" or "inventory"`)

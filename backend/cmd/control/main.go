@@ -49,7 +49,7 @@ func load() (config, error) {
 		devPassword: os.Getenv("CONTROL_DEV_PASSWORD"),
 		ntfyURL:     strings.TrimSpace(os.Getenv("CONTROL_NTFY_URL")),
 		ntfyToken:   os.Getenv("CONTROL_NTFY_TOKEN"),
-		support:     getenv("CONTROL_SUPPORT_CONTACT", "Contact your NK Flow provider"),
+		support:     getenv("CONTROL_SUPPORT_CONTACT", "Call or WhatsApp +260774128598 or +260967380230"),
 	}
 	for _, o := range strings.Split(getenv("CORS_ORIGINS", "*"), ",") {
 		if o = strings.TrimSpace(o); o != "" {
@@ -113,7 +113,10 @@ func run() error {
 	}
 	go control.NewMonitor(store, notifier, cfg.downAfter).Run(ctx)
 
-	opts := []control.Option{control.WithDownloads(os.Getenv("CONTROL_DOWNLOADS_DIR"))}
+	opts := []control.Option{
+		control.WithDownloads(os.Getenv("CONTROL_DOWNLOADS_DIR")),
+		control.WithTrustedIPHeader(strings.TrimSpace(os.Getenv("TRUSTED_IP_HEADER"))),
+	}
 	if path := strings.TrimSpace(os.Getenv("CONTROL_FIREBASE_KEY")); path != "" {
 		fcm, err := control.LoadFCM(path)
 		if err != nil {

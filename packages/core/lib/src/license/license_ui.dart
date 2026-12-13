@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../about/about.dart';
 import '../api/api_exception.dart';
 import '../auth/providers.dart';
 import '../models/user.dart';
@@ -79,7 +80,7 @@ Future<void> showContactSupport(BuildContext context, LicenseInfo license, {Stri
               borderRadius: BorderRadius.circular(10),
             ),
             child: SelectableText(
-              license.support.isEmpty ? 'Contact your NK Flow provider.' : license.support,
+              license.support.isEmpty ? 'Call or WhatsApp $supportPhones' : license.support,
               textAlign: TextAlign.center,
               style: theme.textTheme.titleSmall?.copyWith(color: theme.colorScheme.onPrimaryContainer),
             ),
@@ -423,7 +424,7 @@ Future<void> showScanLocked(BuildContext context, WidgetRef ref) {
         '${license.planName} allows ${license.maxDevices} scanning '
         '${license.maxDevices == 1 ? 'device' : 'devices'} '
         '(${license.devicesUsed} in use). You can still type barcodes and search by name.'
-        '${manager ? '' : ' Ask a manager to set this device up.'}',
+        '${manager ? ' You can also allow people to scan from the Staff page.' : ' Ask a manager to allow you to scan.'}',
       ),
       actions: [
         if (!license.isPro)
@@ -521,7 +522,7 @@ class _ScanningDevicesPageState extends ConsumerState<ScanningDevicesPage> {
           }
           if (!snap.hasData) return const Center(child: CircularProgressIndicator());
           final (devices, max) = snap.requireData;
-          final full = max > 0 && devices.length >= max;
+          final full = max > 0 && (devices.length >= max || license.devicesUsed >= max);
           final thisOne = devices.any((d) => d.id == me);
           return ListView(
             padding: const EdgeInsets.all(16),
@@ -529,8 +530,9 @@ class _ScanningDevicesPageState extends ConsumerState<ScanningDevicesPage> {
               Text(
                 max == 0
                     ? 'Any device can scan barcodes and enter stock.'
-                    : '${license.planName} allows $max scanning ${max == 1 ? 'device' : 'devices'}: '
-                          'only these can use the barcode scanner and enter stock. Other devices can still type.',
+                    : '${license.planName} allows $max scanning ${max == 1 ? 'slot' : 'slots'}, shared by these devices and the '
+                          'people you allow to scan on the Staff page (${license.devicesUsed} in use). '
+                          'Only they can use the barcode scanner and enter stock. Others can still type.',
                 style: theme.textTheme.bodyMedium,
               ),
               const SizedBox(height: 16),

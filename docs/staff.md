@@ -44,9 +44,30 @@ device and stops them signing in. **Enable account** undoes it. Their past
 sales keep their name. Managers disable employees; only the owner (or an
 admin) disables managers. Nobody can disable their own account.
 
+## Passwords
+
+- **Changing your own:** account menu → **Change password** (in the till, and in
+  Inventory; on a PC it's under the help button next to your name). It asks
+  for your current password and a new one of 8 characters or more. You stay
+  signed in on that device; every other phone or computer you use is signed
+  out and needs the new password.
+- **Someone forgot theirs:** on the Staff page, **⋮ → Reset password** and
+  choose a new one for them; tell it to them in person. They're signed out
+  everywhere. Managers reset employees' passwords; only the owner (or an
+  admin) resets a manager's.
+- **The owner forgot theirs:** NK Flow (the developer) makes a one-time reset
+  code in the console (**the shop → Owner password reset**). On the sign-in
+  screen the owner taps **Forgot password?** and enters their email, the code
+  and a new password. The code works once, for 24 hours, only for that shop,
+  and the shop's server must be online to check it.
+
+Changing a password needs the shop's server, so it doesn't work while a till
+is offline.
+
 ## API
 
-`POST /auth/join`, `GET /staff`, `PATCH /staff/{id}`, `POST /staff/invites`
+`POST /auth/join`, `POST /auth/password`, `POST /auth/owner-reset`, `GET /staff`, `PATCH /staff/{id}`,
+`POST /staff/{id}/password`, `POST /staff/invites`
 (`{"role": "cashier" | "manager", "inventory_access": bool}`),
 `DELETE /staff/invites/{id}`: see the OpenAPI spec (`/docs` on a development
 server). Migration `000009_staff` adds `users.inventory_access` and the

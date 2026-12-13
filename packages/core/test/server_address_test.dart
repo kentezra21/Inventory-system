@@ -12,6 +12,13 @@ void main() {
     expect(normalizeServerUrl('http://192.168.1.20:8080/pos/'), 'http://192.168.1.20:8080');
     expect(normalizeServerUrl('https://shop.example.com/inventory/'), 'https://shop.example.com');
     expect(normalizeServerUrl('http://duka.local:80'), 'http://duka.local');
+    // A hosted shop's domain, typed without https://.
+    expect(normalizeServerUrl('duka.example.com'), 'https://duka.example.com');
+    expect(normalizeServerUrl(' Duka.Example.com/pos/ '), 'https://duka.example.com');
+    // Computers on the shop's network stay on http and port 8080.
+    expect(normalizeServerUrl('duka.local'), 'http://duka.local:8080');
+    expect(normalizeServerUrl('shop-pc'), 'http://shop-pc:8080');
+    expect(normalizeServerUrl('duka.example.com:8080'), 'http://duka.example.com:8080');
     expect(normalizeServerUrl(''), isNull);
     expect(normalizeServerUrl('ftp://x'), isNull);
     expect(normalizeServerUrl('not an address'), isNull);

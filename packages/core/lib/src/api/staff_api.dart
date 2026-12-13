@@ -70,15 +70,20 @@ class StaffApi {
 
   Future<void> cancelInvite(String id) => _call(() => _dio.delete<void>('/staff/invites/$id'));
 
-  /// Turns an employee's Inventory access on or off, or disables (enables)
+  /// Turns an employee's Inventory access or scanning on or off, or disables (enables)
   /// someone. Managers can only be changed by the owner.
-  Future<User> update(String id, {bool? inventoryAccess, bool? active}) => _call(() async {
+  Future<User> update(String id, {bool? inventoryAccess, bool? active, bool? canScan}) => _call(() async {
     final res = await _dio.patch<Map<String, dynamic>>(
       '/staff/$id',
-      data: {'inventory_access': ?inventoryAccess, 'active': ?active},
+      data: {'inventory_access': ?inventoryAccess, 'active': ?active, 'can_scan': ?canScan},
     );
     return User.fromJson(res.data!);
   });
+
+  /// Gives someone who forgot their password a new one, and signs them out
+  /// everywhere. Managers' passwords can only be reset by the owner.
+  Future<void> resetPassword(String id, String newPassword) =>
+      _call(() => _dio.post<void>('/staff/$id/password', data: {'new_password': newPassword}));
 
   Future<T> _call<T>(Future<T> Function() fn) async {
     try {

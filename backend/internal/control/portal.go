@@ -130,6 +130,9 @@ func (hd *Handler) Download(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "name")
 	for _, d := range hd.available() {
 		if d.Name == name {
+			// The server's 30-second write timeout would cut a 60 MB installer
+			// off on a slow connection: downloads get half an hour.
+			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(30 * time.Minute))
 			w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
 			if strings.HasSuffix(name, ".apk") {
 				w.Header().Set("Content-Type", "application/vnd.android.package-archive")

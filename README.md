@@ -20,13 +20,19 @@ immediately sellable in the POS.
 
 Double-click **`Start NK Flow.cmd`** in this folder (or run `scripts/create-shortcuts.ps1` once for desktop
 shortcuts). It starts Docker Desktop if needed, builds the three apps for the browser when their code has changed,
-starts the database, the shop server, the console server and a small web server, then opens:
+starts the database, the shop server (rebuilt when its code changed), the console server and a small web server,
+then opens:
 
 | App | Address |
 |---|---|
-| POS | http://localhost:5101 |
-| Inventory | http://localhost:5102 |
+| POS | http://localhost:8080/pos/ |
+| Inventory | http://localhost:8080/inventory/ |
 | NK Flow Console | http://localhost:5103 |
+
+The shop server hands out POS and Inventory as it does at a shop, so phones and tablets on the same Wi-Fi open them
+at `http://<this PC's address>:8080/pos/` (the script prints the address; **Connect a phone** in Inventory shows it
+as a QR code), or use the Android apps with that shop server. Windows must treat the Wi-Fi as a **Private** network.
+Only port 8080 is open to the network: the database, console and Adminer listen on this PC only.
 
 **`Stop NK Flow.cmd`** stops it all; data is kept. `Start NK Flow.cmd -Rebuild` rebuilds everything. Ready-built apps
 use far less memory than running three `flutter run` sessions.

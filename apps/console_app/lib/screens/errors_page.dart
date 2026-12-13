@@ -49,6 +49,7 @@ class _ErrorsPageState extends ConsumerState<ErrorsPage> {
             chip<String?>('All kinds', null, _kind, (v) => _kind = v),
             chip<String?>('Network', 'network_error', _kind, (v) => _kind = v),
             chip<String?>('Crashes', 'exception', _kind, (v) => _kind = v),
+            chip<String?>('Reports', 'user_report', _kind, (v) => _kind = v),
             const SizedBox(width: 8),
             chip<String?>('Both apps', null, _app, (v) => _app = v),
             chip<String?>('POS', 'pos', _app, (v) => _app = v),

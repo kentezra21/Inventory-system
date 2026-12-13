@@ -46,6 +46,7 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, lic *entitl
 	tokens := auth.NewTokenService(cfg.JWTSecret, cfg.AccessTokenTTL)
 	authStore := auth.NewStore(pool)
 	authH := auth.NewHandler(authStore, tokens, cfg.RefreshTokenTTL)
+	authH.ScanLimit = func() int { return lic.State().MaxCaptureDevices }
 	productStore := products.NewStore(pool)
 	salesStore := sales.NewStore(pool).WithEvents(bus)
 	productH := products.NewHandler(productStore)
@@ -77,6 +78,9 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, lic *entitl
 			rep.OnRevoked = revoked
 			rep.Run(ctx)
 		})
+	if cfg.ControlURL != "" {
+		authH.RedeemOwnerReset = activationS.RedeemOwnerReset
+	}
 	if err := activationS.Start(ctx); err != nil {
 		slog.Error("control plane connection", "err", err)
 	}
@@ -86,7 +90,7 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, lic *entitl
 	go push.NewRelay(pushStore, lic, activationS.Connection).Run(ctx, hub)
 
 	r := chi.NewRouter()
-	r.Use(middleware.RequestID, middleware.RealIP, requestLogger, middleware.Recoverer)
+	r.Use(middleware.RequestID, httpx.ClientIPFrom(cfg.TrustedIPHeader), requestLogger, middleware.Recoverer)
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins: cfg.CORSOrigins,
 		AllowedMethods: []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
@@ -115,10 +119,12 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, lic *entitl
 
 	r.Route("/api/v1", func(r chi.Router) {
 		// Where phones on the shop's network can reach this server.
-		r.Method(http.MethodGet, "/connect", webapps.Connect(port(cfg.Addr)))
+		r.Method(http.MethodGet, "/connect", webapps.Connect(port(cfg.Addr), cfg.PublicURL))
 		r.Method(http.MethodPost, "/auth/login", h(authH.Login))
 		r.Method(http.MethodPost, "/auth/refresh", h(authH.Refresh))
 		r.Method(http.MethodPost, "/auth/join", h(authH.Join))
+		// An owner who forgot their password, with a reset code from NK Flow.
+		r.Method(http.MethodPost, "/auth/owner-reset", h(authH.OwnerReset))
 
 		// The live dashboard feed. Browsers authenticate with a stream token
 		// in the URL, since EventSource can't send headers.
@@ -131,6 +137,7 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, lic *entitl
 		r.Group(func(r chi.Router) {
 			r.Use(auth.Authenticate(tokens))
 			r.Method(http.MethodGet, "/me", h(authH.Me))
+			r.Method(http.MethodPost, "/auth/password", h(authH.ChangePassword))
 			// Usage pings and error reports from the apps.
 			r.Method(http.MethodPost, "/telemetry", h(telemetryH.Report))
 			// The shop's plan and billing, and whether this device may scan.
@@ -211,6 +218,7 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, lic *entitl
 				r.With(pro(license.FeatureStaffHours)).Method(http.MethodPost, "/shifts/{id}/end", h(shiftsH.End))
 				r.Method(http.MethodGet, "/staff", h(authH.Staff))
 				r.Method(http.MethodPatch, "/staff/{id}", h(authH.UpdateStaff))
+				r.Method(http.MethodPost, "/staff/{id}/password", h(authH.ResetStaffPassword))
 				r.Method(http.MethodPost, "/staff/invites", h(authH.CreateInvite))
 				r.Method(http.MethodDelete, "/staff/invites/{id}", h(authH.DeleteInvite))
 			})

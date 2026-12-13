@@ -5,6 +5,7 @@ import '../api/api_exception.dart';
 import '../api/server_address.dart';
 import '../auth/providers.dart';
 import '../config.dart';
+import 'forgot_password.dart';
 import 'join_page.dart';
 import 'server_picker.dart';
 import 'shop_switcher.dart';
@@ -96,10 +97,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (showLogo) ...[
-              Align(
-                alignment: Alignment.centerLeft,
-                child: AppLogo(size: 44),
-              ),
+              Align(alignment: Alignment.centerLeft, child: AppLogo(size: 44)),
               const SizedBox(height: 24),
             ],
             Text('Sign in to ${widget.appName}', style: theme.textTheme.headlineSmall),
@@ -157,6 +155,13 @@ class _LoginPageState extends ConsumerState<LoginPage> {
               ),
               validator: (v) => (v == null || v.isEmpty) ? 'Enter your password' : null,
               onFieldSubmitted: (_) => _submit(),
+            ),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: _busy ? null : () => showForgotPassword(context),
+                child: const Text('Forgot password?'),
+              ),
             ),
             if (_error != null) ...[
               const SizedBox(height: 16),

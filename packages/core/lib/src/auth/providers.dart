@@ -159,6 +159,21 @@ class AuthController extends AsyncNotifier<AuthSession?> {
     await ref.read(sessionStoreProvider).save(session);
   }
 
+  /// Changes the signed-in person's password and keeps this device signed in
+  /// with the new session; every other device is signed out.
+  Future<void> changePassword({required String current, required String newPassword}) async {
+    final session = await ref.read(authApiProvider).changePassword(current: current, newPassword: newPassword);
+    await ref.read(sessionStoreProvider).save(session);
+  }
+
+  /// Sets a new password for an owner who forgot theirs, with a reset code
+  /// from NK Flow, and signs them in.
+  Future<void> ownerReset({required String email, required String code, required String newPassword}) async {
+    final session = await ref.read(authApiProvider).ownerReset(email: email, code: code, newPassword: newPassword);
+    await _rememberShop(session.user.email);
+    await ref.read(sessionStoreProvider).save(session);
+  }
+
   /// Adds the shop just signed in to the device's list of shops.
   Future<void> _rememberShop(String email) async {
     if (!ServerAddress.changeable) return;
@@ -177,7 +192,9 @@ class AuthController extends AsyncNotifier<AuthSession?> {
     final user = await ref.read(authApiProvider).me();
     final now = store.current;
     if (now == null || now.user.id != user.id) return now?.user;
-    if (now.user.inventoryAccess != user.inventoryAccess || now.user.active != user.active) {
+    if (now.user.inventoryAccess != user.inventoryAccess ||
+        now.user.active != user.active ||
+        now.user.canScan != user.canScan) {
       await store.save(
         AuthSession(accessToken: now.accessToken, refreshToken: now.refreshToken, expiresAt: now.expiresAt, user: user),
       );

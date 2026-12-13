@@ -736,10 +736,67 @@ void main() {
       expect(find.text('JOIN CODES NOT USED YET'), findsOneWidget);
       expect(find.textContaining('Till and Inventory'), findsOneWidget);
 
-      await tester.tap(find.byType(Switch));
+      // The employee is last in the list: its switches are Inventory, then Scan.
+      await tester.tap(find.byType(Switch).at(tester.widgetList(find.byType(Switch)).length - 2));
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
       await tester.pumpAndSettle();
       expect(demo.inventoryAccess['demo-cashier'], isTrue);
+
+      // The same person can be allowed to scan, whichever device they use.
+      await tester.tap(find.byType(Switch).last);
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await tester.pumpAndSettle();
+      expect(demo.scanStaff['demo-cashier'], isTrue);
+    });
+  }
+
+  testWidgets('a manager resets an employee’s password; not a fellow manager’s', (tester) async {
+    final c = await pumpApp(tester, const Size(1440, 900));
+    await signIn(tester, c, 'manager@shop.com');
+    await visit(tester, c, '/dashboard');
+    await tester.tap(find.byTooltip('Shop settings'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Staff'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+    await tester.pumpAndSettle();
+
+    // The low-stock alert from signing in would queue the confirmation behind it.
+    tester.state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger).first).clearSnackBars();
+    await tester.pumpAndSettle();
+
+    // The employee and the stock clerk can be changed; the owner and the manager can't.
+    expect(find.byTooltip('More'), findsNWidgets(2));
+    await tester.tap(find.byTooltip('More').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Reset password'));
+    await tester.pumpAndSettle();
+    expect(find.text('Reset Grace (Cashier)’s password'), findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextField, 'New password'), 'grace-new-1');
+    await tester.enterText(find.widgetWithText(TextField, 'New password again'), 'grace-new-1');
+    await tester.tap(find.widgetWithText(FilledButton, 'Reset password'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+    await tester.pumpAndSettle();
+    expect(demo.passwordResets, ['demo-cashier']);
+    expect(find.text('Reset Grace (Cashier)’s password'), findsNothing, reason: 'the dialog closes');
+    expect(find.textContaining('Grace (Cashier)’s password is changed'), findsOneWidget);
+  });
+
+  for (final (name, size) in [('desktop', const Size(1440, 900)), ('phone', const Size(390, 844))]) {
+    testWidgets('anyone changes their own password on $name', (tester) async {
+      final c = await pumpApp(tester, size);
+      await signIn(tester, c, 'clerk@shop.com');
+      await tester.tap(find.byTooltip(size.width >= 900 ? 'Account and help' : 'Account'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Change password'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.widgetWithText(TextField, 'Current password'), 'old-password');
+      await tester.enterText(find.widgetWithText(TextField, 'New password'), 'new-password-1');
+      await tester.enterText(find.widgetWithText(TextField, 'New password again'), 'new-password-1');
+      await tester.tap(find.widgetWithText(FilledButton, 'Change password'));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Password changed'), findsOneWidget);
+      expect(c.read(authControllerProvider).value?.user.role, Role.stockClerk);
     });
   }
 
@@ -850,7 +907,6 @@ class _ScriptedEvents extends EventsApi {
     }
     _open.clear();
   }
-
 }
 
 class _RecordingNotifier implements SystemNotifier {

@@ -10,6 +10,8 @@
 - [Owners with several shops](multi-shop.md): businesses in the console, the shop switcher in the apps
 - [Signing up shops](signup.md): sign-up codes, moving a shop, and what keeps copies paid for
 - [Installing at a shop](installation.md): the Windows installer, phones, updates, backups and moving PCs
+- [Links and messages](links.md): every address for you, clients and staff, the install demo on a MiFi, password resets, WhatsApp messages
+- [Hosting on a VPS](hosting.md): the console and shops without a PC, Tailscale for you, Cloudflare Tunnel for everyone else, no open ports
 - [Minimum requirements](requirements.md): PCs, phones and servers
 
 ## Backend

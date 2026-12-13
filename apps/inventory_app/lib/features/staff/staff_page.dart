@@ -42,9 +42,16 @@ class StaffPage extends ConsumerWidget {
     }
   }
 
-  Future<void> _update(BuildContext context, WidgetRef ref, User u, {bool? inventoryAccess, bool? active}) async {
+  Future<void> _update(
+    BuildContext context,
+    WidgetRef ref,
+    User u, {
+    bool? inventoryAccess,
+    bool? active,
+    bool? canScan,
+  }) async {
     try {
-      await ref.read(staffApiProvider).update(u.id, inventoryAccess: inventoryAccess, active: active);
+      await ref.read(staffApiProvider).update(u.id, inventoryAccess: inventoryAccess, active: active, canScan: canScan);
       ref.invalidate(staffProvider);
     } on ApiException catch (e) {
       if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
@@ -66,6 +73,18 @@ class StaffPage extends ConsumerWidget {
       ),
     );
     if (ok == true && context.mounted) await _update(context, ref, u, active: false);
+  }
+
+  Future<void> _resetPassword(BuildContext context, User u) async {
+    final done = await showDialog<bool>(
+      context: context,
+      builder: (_) => _ResetPasswordDialog(user: u),
+    );
+    if (done == true && context.mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('${u.name}’s password is changed. Give them the new one to sign in.')));
+    }
   }
 
   Future<void> _cancelInvite(BuildContext context, WidgetRef ref, StaffInvite i) async {
@@ -152,8 +171,10 @@ class StaffPage extends ConsumerWidget {
                                 user: u,
                                 canChange: me != null && u.id != me.id && canManage(me.role, u.role),
                                 onInventory: (v) => _update(context, ref, u, inventoryAccess: v),
+                                onScan: (v) => _update(context, ref, u, canScan: v),
                                 onDisable: () => _disable(context, ref, u),
                                 onEnable: () => _update(context, ref, u, active: true),
+                                onResetPassword: () => _resetPassword(context, u),
                               ),
                             ],
                           ],
@@ -183,15 +204,19 @@ class _StaffTile extends StatelessWidget {
     required this.user,
     required this.canChange,
     required this.onInventory,
+    required this.onScan,
     required this.onDisable,
     required this.onEnable,
+    required this.onResetPassword,
   });
 
   final User user;
   final bool canChange;
   final ValueChanged<bool> onInventory;
+  final ValueChanged<bool> onScan;
   final VoidCallback onDisable;
   final VoidCallback onEnable;
+  final VoidCallback onResetPassword;
 
   @override
   Widget build(BuildContext context) {
@@ -240,10 +265,20 @@ class _StaffTile extends StatelessWidget {
               ],
             ),
           ],
+          if (user.active && canChange) ...[
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Switch(value: user.canScan, onChanged: onScan),
+                Text('Scan', style: theme.textTheme.labelSmall?.copyWith(color: muted)),
+              ],
+            ),
+          ],
           if (canChange)
             PopupMenuButton<void>(
               tooltip: 'More',
               itemBuilder: (_) => [
+                PopupMenuItem(onTap: onResetPassword, child: const Text('Reset password')),
                 user.active
                     ? PopupMenuItem(onTap: onDisable, child: const Text('Disable account'))
                     : PopupMenuItem(onTap: onEnable, child: const Text('Enable account')),
@@ -331,6 +366,101 @@ class _NewStaffDialogState extends State<_NewStaffDialog> {
       ],
     );
   }
+}
+
+/// A new password for someone who forgot theirs. They're signed out
+/// everywhere and sign in again with it.
+class _ResetPasswordDialog extends ConsumerStatefulWidget {
+  const _ResetPasswordDialog({required this.user});
+
+  final User user;
+
+  @override
+  ConsumerState<_ResetPasswordDialog> createState() => _ResetPasswordDialogState();
+}
+
+class _ResetPasswordDialogState extends ConsumerState<_ResetPasswordDialog> {
+  final _new = TextEditingController();
+  final _again = TextEditingController();
+  var _busy = false;
+  String? _newError;
+  String? _againError;
+  String? _error;
+
+  @override
+  void dispose() {
+    _new.dispose();
+    _again.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    setState(() {
+      _newError = _new.text.length < minPasswordLength ? 'Use at least $minPasswordLength characters' : null;
+      _againError = _again.text != _new.text ? 'The passwords don’t match' : null;
+      _error = null;
+    });
+    if (_newError != null || _againError != null) return;
+    final navigator = Navigator.of(context);
+    setState(() => _busy = true);
+    try {
+      await ref.read(staffApiProvider).resetPassword(widget.user.id, _new.text);
+      navigator.pop(true);
+    } on ApiException catch (e) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = e.message;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    icon: const Icon(Icons.lock_reset, size: 32),
+    title: Text('Reset ${widget.user.name}’s password'),
+    content: SizedBox(
+      width: 380,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            'For someone who forgot their password. They’ll be signed out of the till and Inventory, and sign in '
+            'again with the new one. Tell it to them in person.',
+          ),
+          const SizedBox(height: 16),
+          PasswordField(
+            controller: _new,
+            label: 'New password',
+            hint: 'At least $minPasswordLength characters',
+            errorText: _newError,
+            newPassword: true,
+            autofocus: true,
+          ),
+          const SizedBox(height: 16),
+          PasswordField(
+            controller: _again,
+            label: 'New password again',
+            errorText: _againError,
+            newPassword: true,
+            onSubmitted: (_) {
+              if (!_busy) _save();
+            },
+          ),
+          if (_error != null) ...[
+            const SizedBox(height: 12),
+            Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+          ],
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(onPressed: _busy ? null : () => Navigator.pop(context), child: const Text('Cancel')),
+      FilledButton(onPressed: _busy ? null : _save, child: Text(_busy ? 'Saving…' : 'Reset password')),
+    ],
+  );
 }
 
 class _CodeDialog extends StatelessWidget {

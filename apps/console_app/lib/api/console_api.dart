@@ -21,6 +21,16 @@ abstract final class ConsoleConfig {
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) return 'http://10.0.2.2:8090';
     return 'http://localhost:8090';
   }
+
+  /// Where shops and their owners reach the console: the Get NK Flow page and
+  /// its downloads, in the links sent with sign-up codes.
+  /// `--dart-define=PUBLIC_CONSOLE_URL=https://console.example.com`; defaults
+  /// to [baseUrl]. It differs when the developer's own address is private,
+  /// such as localhost or the tailnet.
+  static String get publicUrl {
+    const fromEnv = String.fromEnvironment('PUBLIC_CONSOLE_URL');
+    return fromEnv.isNotEmpty ? fromEnv : baseUrl;
+  }
 }
 
 /// Where the developer's session is kept between launches.
@@ -146,6 +156,17 @@ class ConsoleApi {
   Future<NewSignupCode> newSignupCode(String id) => _call(() async {
     final res = await _dio.post<Map<String, dynamic>>('/installations/$id/signup-code');
     return NewSignupCode.fromJson(res.data!);
+  });
+
+  /// A one-time code that lets [id]'s owner, who forgot their password, choose
+  /// a new one on the sign-in screen within 24 hours. Earlier unused codes stop
+  /// working.
+  Future<NewSignupCode> newOwnerReset(String id) => _call(() async {
+    final res = await _dio.post<Map<String, dynamic>>('/installations/$id/owner-reset');
+    return NewSignupCode(
+      code: res.data!['reset_code'] as String,
+      expiresAt: DateTime.parse(res.data!['expires_at'] as String),
+    );
   });
 
   Future<void> dismissCopyWarning(String id) => _call(() async {

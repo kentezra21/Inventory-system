@@ -20,9 +20,12 @@ type User struct {
 	Active bool      `json:"active"`
 	// InventoryAccess lets an employee (cashier) use the Inventory app for
 	// stock taking. Managers and up always have it.
-	InventoryAccess bool      `json:"inventory_access"`
-	CreatedAt       time.Time `json:"created_at"`
-	PasswordHash    string    `json:"-"`
+	InventoryAccess bool `json:"inventory_access"`
+	// CanScan lets this person use the barcode scanner and enter stock on any
+	// device, within the plan's scanning slots.
+	CanScan      bool      `json:"can_scan"`
+	CreatedAt    time.Time `json:"created_at"`
+	PasswordHash string    `json:"-"`
 }
 
 var ErrNotFound = errors.New("not found")
@@ -33,11 +36,11 @@ type Store struct {
 
 func NewStore(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
 
-const userColumns = `id, email, name, role, active, inventory_access, created_at, password_hash`
+const userColumns = `id, email, name, role, active, inventory_access, can_scan, created_at, password_hash`
 
 func scanUser(row pgx.Row) (User, error) {
 	var u User
-	err := row.Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.Active, &u.InventoryAccess, &u.CreatedAt, &u.PasswordHash)
+	err := row.Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.Active, &u.InventoryAccess, &u.CanScan, &u.CreatedAt, &u.PasswordHash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return u, ErrNotFound
 	}
@@ -90,6 +93,37 @@ func (s *Store) ConsumeRefreshToken(ctx context.Context, hash string) (uuid.UUID
 		return uuid.Nil, ErrNotFound
 	}
 	return userID, err
+}
+
+// SetPassword replaces a user's password and signs them out everywhere:
+// every refresh token they hold stops working. Access tokens already issued
+// run out within ACCESS_TOKEN_TTL (15 minutes by default).
+func (s *Store) SetPassword(ctx context.Context, id uuid.UUID, password string) error {
+	hash, err := HashPassword(password)
+	if err != nil {
+		return err
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
+	if err := setPassword(ctx, tx, id, hash); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func setPassword(ctx context.Context, tx pgx.Tx, id uuid.UUID, hash string) error {
+	tag, err := tx.Exec(ctx, `UPDATE users SET password_hash = $2 WHERE id = $1`, id, hash)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	_, err = tx.Exec(ctx, `UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, id)
+	return err
 }
 
 func HashPassword(password string) (string, error) {

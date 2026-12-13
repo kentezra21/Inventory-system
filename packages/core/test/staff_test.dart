@@ -52,4 +52,54 @@ void main() {
     );
     expect(cashier.list(), throwsA(isA<ApiException>()));
   });
+
+  Dio as(DemoBackend demo, String role) =>
+      Dio(BaseOptions(baseUrl: 'http://demo', headers: {'Authorization': 'Bearer demo.$role'}))
+        ..httpClientAdapter = demo;
+
+  test('staff api: managers reset employees’ passwords, the owner also managers’', () async {
+    final demo = DemoBackend(latency: Duration.zero);
+    final manager = StaffApi(as(demo, 'manager'));
+
+    await manager.resetPassword('demo-cashier', 'new-password');
+    expect(demo.passwordResets, ['demo-cashier']);
+    await expectLater(
+      manager.resetPassword('demo-manager', 'new-password'),
+      throwsA(isA<ApiException>().having((e) => e.message, 'message', contains('your own password'))),
+      reason: 'their own password is changed from the account menu',
+    );
+    await expectLater(
+      manager.resetPassword('demo-cashier', 'short'),
+      throwsA(isA<ApiException>().having((e) => e.statusCode, 'status', 400)),
+    );
+    await StaffApi(as(demo, 'owner')).resetPassword('demo-manager', 'new-password');
+    expect(demo.passwordResets, ['demo-cashier', 'demo-manager']);
+  });
+
+  test('auth api: an owner resets a forgotten password with a code from NK Flow', () async {
+    final api = AuthApi(
+      Dio(BaseOptions(baseUrl: 'http://demo'))..httpClientAdapter = DemoBackend(latency: Duration.zero),
+    );
+    final session = await api.ownerReset(email: 'owner@shop.com', code: 'k7qm 4xpt 9hdw', newPassword: 'new-password');
+    expect(session.user.role, Role.owner);
+    await expectLater(
+      api.ownerReset(email: 'owner@shop.com', code: 'AAAA-AAAA-AAAA', newPassword: 'new-password'),
+      throwsA(isA<ApiException>().having((e) => e.code, 'code', 'invalid_code')),
+    );
+    await expectLater(
+      api.ownerReset(email: 'cashier@shop.com', code: 'K7QM-4XPT-9HDW', newPassword: 'new-password'),
+      throwsA(isA<ApiException>().having((e) => e.code, 'code', 'not_owner')),
+    );
+  });
+
+  test('auth api: changing your password returns a new session', () async {
+    final api = AuthApi(as(DemoBackend(latency: Duration.zero), 'cashier'));
+    final session = await api.changePassword(current: 'old-password', newPassword: 'new-password');
+    expect(session.user.role, Role.cashier);
+    expect(session.refreshToken, isNotEmpty);
+    await expectLater(
+      api.changePassword(current: 'old-password', newPassword: 'short'),
+      throwsA(isA<ApiException>().having((e) => e.statusCode, 'status', 400)),
+    );
+  });
 }

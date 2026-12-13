@@ -388,6 +388,60 @@ void main() {
     await done(tester, c);
   });
 
+  testWidgets('a cashier changes their password from the account menu', (tester) async {
+    final c = await pumpApp(tester, const Size(390, 844));
+    await tester.tap(find.byTooltip('Account'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Change password'));
+    await settle(tester);
+    final save = find.widgetWithText(FilledButton, 'Change password');
+
+    await tester.enterText(find.widgetWithText(TextField, 'Current password'), 'old-password');
+    await tester.enterText(find.widgetWithText(TextField, 'New password'), 'short');
+    await tester.tap(save);
+    await settle(tester);
+    expect(find.text('Use at least 8 characters'), findsOneWidget);
+
+    await tester.enterText(find.widgetWithText(TextField, 'New password'), 'new-password-1');
+    await tester.enterText(find.widgetWithText(TextField, 'New password again'), 'new-password-2');
+    await tester.tap(save);
+    await settle(tester);
+    expect(find.text('The passwords don’t match'), findsOneWidget);
+
+    await tester.enterText(find.widgetWithText(TextField, 'New password again'), 'new-password-1');
+    await tester.tap(save);
+    await settle(tester);
+    expect(save, findsNothing, reason: 'the dialog closes');
+    expect(find.textContaining('Password changed'), findsOneWidget);
+    expect(c.read(authControllerProvider).value, isNotNull, reason: 'this till stays signed in');
+    await done(tester, c);
+  });
+
+  testWidgets('an owner who forgot their password resets it from the sign-in screen', (tester) async {
+    final c = await pumpApp(tester, const Size(390, 844), signIn: false);
+    await tester.tap(find.text('Forgot password?'));
+    await settle(tester);
+    expect(find.textContaining('Ask your manager'), findsOneWidget);
+    final reset = find.widgetWithText(FilledButton, 'Reset and sign in');
+
+    await tester.enterText(find.widgetWithText(TextField, 'Your email'), 'owner@shop.com');
+    await tester.enterText(find.widgetWithText(TextField, 'Reset code'), 'AAAA-AAAA-AAAA');
+    await tester.enterText(find.widgetWithText(TextField, 'New password'), 'new-password-1');
+    await tester.enterText(find.widgetWithText(TextField, 'New password again'), 'new-password-1');
+    await tester.ensureVisible(reset);
+    await tester.tap(reset);
+    await settle(tester);
+    expect(find.textContaining('reset code isn’t right'), findsOneWidget);
+
+    await tester.enterText(find.widgetWithText(TextField, 'Reset code'), 'K7QM-4XPT-9HDW');
+    await tester.ensureVisible(reset);
+    await tester.tap(reset);
+    await settle(tester);
+    expect(reset, findsNothing, reason: 'the dialog closes');
+    expect(c.read(authControllerProvider).value?.user.role, Role.owner, reason: 'the owner is signed in');
+    await done(tester, c);
+  });
+
   testWidgets('without a printer the receipt has no print button', (tester) async {
     final c = await pumpApp(tester, const Size(1440, 900));
     await sellMilk(tester);

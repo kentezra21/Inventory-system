@@ -27,9 +27,11 @@ type Kind string
 const (
 	KindNetwork   Kind = "network_error"
 	KindException Kind = "exception"
+	// KindReport is an issue a person typed in the app.
+	KindReport Kind = "user_report"
 )
 
-func (k Kind) Valid() bool { return k == KindNetwork || k == KindException }
+func (k Kind) Valid() bool { return k == KindNetwork || k == KindException || k == KindReport }
 
 // Event is one problem an app hit, possibly several times.
 type Event struct {

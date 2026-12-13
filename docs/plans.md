@@ -53,6 +53,18 @@ entries from others (403, `not_capture_device`). Other devices can still type ba
 registers the device they're holding from **Scanning devices** (Inventory app account menu, or the lock icon in a scan
 field) and can remove one to free a slot. Each app install has a stable id, sent as `X-Device-Id`.
 
+Managers can also allow **people** to scan, wherever they sign in: **Staff**, then the **Scan** switch beside a
+person (`PATCH /staff/{id}` with `can_scan`). Devices and scanning people share the plan's slots (Basic 1, Pro 4); an
+extra one is refused with 409 `device_limit`. Allowed people can scan on any device, so an employee doesn't need a
+manager to set up their tablet. Entering stock also needs Inventory access and stock capture to be on.
+
+## Reporting an issue
+
+**Report an issue** in the Inventory and POS account menus sends what the person typed (up to 440 characters, with
+their name and role) as a `user_report` event. It travels with the error reports to the console's **Errors** page
+(filter **Reports**), and is kept and retried if the device is offline. **About and license** states that NK Flow
+belongs to NTECK Solutions, the license terms and the support numbers.
+
 ## How enforcement works
 
 1. The control plane holds an Ed25519 key pair (created on first start, kept in its database). A shop receives the

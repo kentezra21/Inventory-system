@@ -6,7 +6,6 @@ import (
 	"errors"
 	"log/slog"
 	"math/big"
-	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -37,6 +36,8 @@ var (
 	ErrEmailTaken      = errors.New("email already has an account")
 	// ErrNotAllowed: the caller may not change this account.
 	ErrNotAllowed = errors.New("not allowed")
+	// ErrScanLimit: every scanning slot the plan allows is taken.
+	ErrScanLimit = errors.New("scanning limit reached")
 )
 
 // NewJoinCode returns a fresh code, its hash for storage and a hint (the
@@ -187,17 +188,20 @@ func CanManage(by, target Role) bool {
 	return false
 }
 
-// UpdateEmployee changes an employee's inventory access, or disables (or
-// enables) an employee, stock clerk or manager, as `by` is allowed to. A
-// disabled account is signed out everywhere.
-func (s *Store) UpdateEmployee(ctx context.Context, by Role, id uuid.UUID, inventory, active *bool) (User, error) {
+// UpdateEmployee changes an employee's inventory access or whether they may
+// scan, or disables (or enables) an employee, stock clerk or manager, as `by`
+// is allowed to. A disabled account is signed out everywhere. Turning
+// scanning on needs a free slot: scanLimit is the plan's number of scanning
+// slots (0 for no limit), shared by registered devices and scanning staff.
+func (s *Store) UpdateEmployee(ctx context.Context, by Role, id uuid.UUID, inventory, active, canScan *bool, scanLimit int) (User, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return User{}, err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
 	var target Role
-	err = tx.QueryRow(ctx, `SELECT role FROM users WHERE id = $1 FOR UPDATE`, id).Scan(&target)
+	var scans bool
+	err = tx.QueryRow(ctx, `SELECT role, can_scan FROM users WHERE id = $1 FOR UPDATE`, id).Scan(&target, &scans)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return User{}, ErrNotFound
 	}
@@ -210,9 +214,25 @@ func (s *Store) UpdateEmployee(ctx context.Context, by Role, id uuid.UUID, inven
 	if target != RoleCashier {
 		inventory = nil // only employees' Inventory access is switched
 	}
+	if canScan != nil && *canScan && !scans && scanLimit > 0 {
+		// Same lock the device claim takes, so two people can't take the last slot.
+		if _, err := tx.Exec(ctx, `LOCK TABLE capture_devices IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+			return User{}, err
+		}
+		var used int
+		if err := tx.QueryRow(ctx, `
+			SELECT (SELECT count(*) FROM capture_devices) + (SELECT count(*) FROM users WHERE can_scan AND active)`).
+			Scan(&used); err != nil {
+			return User{}, err
+		}
+		if used >= scanLimit {
+			return User{}, ErrScanLimit
+		}
+	}
 	u, err := scanUser(tx.QueryRow(ctx, `
-		UPDATE users SET inventory_access = COALESCE($2, inventory_access), active = COALESCE($3, active)
-		WHERE id = $1 RETURNING `+userColumns, id, inventory, active))
+		UPDATE users SET inventory_access = COALESCE($2, inventory_access), active = COALESCE($3, active),
+			can_scan = COALESCE($4, can_scan)
+		WHERE id = $1 RETURNING `+userColumns, id, inventory, active, canScan))
 	if err != nil {
 		return User{}, err
 	}
@@ -223,6 +243,36 @@ func (s *Store) UpdateEmployee(ctx context.Context, by Role, id uuid.UUID, inven
 		}
 	}
 	return u, tx.Commit(ctx)
+}
+
+// ResetPassword gives someone a new password, as `by` is allowed to (see
+// CanManage), and signs them out everywhere. It doesn't enable a disabled
+// account.
+func (s *Store) ResetPassword(ctx context.Context, by Role, id uuid.UUID, password string) error {
+	hash, err := HashPassword(password)
+	if err != nil {
+		return err
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
+	var target Role
+	err = tx.QueryRow(ctx, `SELECT role FROM users WHERE id = $1 FOR UPDATE`, id).Scan(&target)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if !CanManage(by, target) {
+		return ErrNotAllowed
+	}
+	if err := setPassword(ctx, tx, id, hash); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // HasStockAccess is whether a user may enter stock: managers and stock
@@ -262,20 +312,25 @@ func RequireStockAccess(s *Store) func(http.Handler) http.Handler {
 
 // Handlers -------------------------------------------------------------------
 
-// joinLimiter slows guessing of join codes: after `limit` failures from one
-// address in `window`, further attempts are refused until the window passes.
-type joinLimiter struct {
+// attemptLimiter slows guessing (join codes, passwords): after `limit`
+// failures for one key in `window`, further attempts are refused until the
+// window passes.
+type attemptLimiter struct {
 	mu     sync.Mutex
 	fails  map[string][]time.Time
 	limit  int
 	window time.Duration
 }
 
-func newJoinLimiter() *joinLimiter {
-	return &joinLimiter{fails: map[string][]time.Time{}, limit: 8, window: 15 * time.Minute}
+// limiterKeys is how many keys a limiter holds before it drops the expired
+// ones, so guesses at many made-up emails can't grow it without end.
+const limiterKeys = 10_000
+
+func newAttemptLimiter(limit int) *attemptLimiter {
+	return &attemptLimiter{fails: map[string][]time.Time{}, limit: limit, window: 15 * time.Minute}
 }
 
-func (l *joinLimiter) blocked(key string, now time.Time) bool {
+func (l *attemptLimiter) blocked(key string, now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	recent := l.fails[key][:0]
@@ -285,27 +340,57 @@ func (l *joinLimiter) blocked(key string, now time.Time) bool {
 		}
 	}
 	l.fails[key] = recent
+	if len(recent) == 0 {
+		delete(l.fails, key)
+	}
 	return len(recent) >= l.limit
 }
 
-func (l *joinLimiter) fail(key string, now time.Time) {
+// loginLimits slows password guessing, per 15 minutes: 8 failures for one
+// account from one address (a cashier mistyping locks only themself, not the
+// shop's other tills behind the same internet connection), 30 for one
+// account from anywhere (guessing from many addresses), and 60 from one
+// address (trying many accounts).
+type loginLimits struct {
+	pair, account, address *attemptLimiter
+}
+
+func newLoginLimits() *loginLimits {
+	return &loginLimits{pair: newAttemptLimiter(8), account: newAttemptLimiter(30), address: newAttemptLimiter(60)}
+}
+
+func (l *loginLimits) blocked(ip, email string, now time.Time) bool {
+	return l.pair.blocked(ip+" "+email, now) || l.account.blocked(email, now) || l.address.blocked(ip, now)
+}
+
+func (l *loginLimits) fail(ip, email string, now time.Time) {
+	l.pair.fail(ip+" "+email, now)
+	l.account.fail(email, now)
+	l.address.fail(ip, now)
+}
+
+// succeeded forgives this person's own typos. The account and address
+// counts are left to expire: signing in once shouldn't wipe out a guesser's
+// tally.
+func (l *loginLimits) succeeded(ip, email string) { l.pair.reset(ip + " " + email) }
+
+func (l *attemptLimiter) fail(key string, now time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if len(l.fails) >= limiterKeys {
+		for k, times := range l.fails {
+			if len(times) == 0 || now.Sub(times[len(times)-1]) >= l.window {
+				delete(l.fails, k)
+			}
+		}
+	}
 	l.fails[key] = append(l.fails[key], now)
 }
 
-func (l *joinLimiter) reset(key string) {
+func (l *attemptLimiter) reset(key string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	delete(l.fails, key)
-}
-
-func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
 }
 
 // Join is POST /auth/join: an employee creates their account with a join
@@ -320,7 +405,7 @@ func (h *Handler) Join(w http.ResponseWriter, r *http.Request) error {
 	if err := httpx.Decode(r, &in); err != nil {
 		return err
 	}
-	key, now := clientIP(r), time.Now()
+	key, now := httpx.ClientIP(r), time.Now()
 	if h.joins.blocked(key, now) {
 		return &httpx.Error{Status: http.StatusTooManyRequests, Code: "rate_limited",
 			Message: "Too many wrong codes. Wait 15 minutes and try again."}
@@ -331,8 +416,9 @@ func (h *Handler) Join(w http.ResponseWriter, r *http.Request) error {
 		return httpx.BadRequest("Enter your name.")
 	case !strings.Contains(in.Email, "@") || strings.ContainsAny(in.Email, " \t"):
 		return httpx.BadRequest("Enter a valid email address.")
-	case len(in.Password) < 8:
-		return httpx.BadRequest("Choose a password of at least 8 characters.")
+	}
+	if err := checkNewPassword(in.Password); err != nil {
+		return err
 	}
 	code := NormalizeJoinCode(in.Code)
 	if len(code) != joinLength {
@@ -420,7 +506,7 @@ func (h *Handler) DeleteInvite(w http.ResponseWriter, r *http.Request) error {
 }
 
 // UpdateStaff is PATCH /staff/{id} (managers): {"inventory_access": bool,
-// "active": bool}, either or both. Managers change employees and stock
+// "active": bool, "can_scan": bool}, any of them. Managers change employees and stock
 // clerks; the owner and admins also disable or enable managers.
 func (h *Handler) UpdateStaff(w http.ResponseWriter, r *http.Request) error {
 	p, _ := PrincipalFrom(r.Context())
@@ -431,6 +517,7 @@ func (h *Handler) UpdateStaff(w http.ResponseWriter, r *http.Request) error {
 	var in struct {
 		InventoryAccess *bool `json:"inventory_access"`
 		Active          *bool `json:"active"`
+		CanScan         *bool `json:"can_scan"`
 	}
 	if err := httpx.Decode(r, &in); err != nil {
 		return err
@@ -438,7 +525,15 @@ func (h *Handler) UpdateStaff(w http.ResponseWriter, r *http.Request) error {
 	if id == p.UserID {
 		return httpx.BadRequest("You can’t change your own account here.")
 	}
-	u, err := h.store.UpdateEmployee(r.Context(), p.Role, id, in.InventoryAccess, in.Active)
+	limit := 0
+	if h.ScanLimit != nil {
+		limit = h.ScanLimit()
+	}
+	u, err := h.store.UpdateEmployee(r.Context(), p.Role, id, in.InventoryAccess, in.Active, in.CanScan, limit)
+	if errors.Is(err, ErrScanLimit) {
+		return &httpx.Error{Status: http.StatusConflict, Code: "device_limit",
+			Message: "All scanning slots are in use. Turn scanning off for someone else, remove a device, or upgrade to add more."}
+	}
 	if errors.Is(err, ErrNotFound) {
 		return httpx.NotFound("no one with that id")
 	}
@@ -449,4 +544,41 @@ func (h *Handler) UpdateStaff(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	return httpx.JSON(w, http.StatusOK, u)
+}
+
+// ResetStaffPassword is POST /staff/{id}/password (managers):
+// {"new_password"}, for someone who forgot theirs. Managers reset employees'
+// and stock clerks' passwords; the owner and admins also managers'. The
+// person is signed out everywhere and signs in with the new password.
+func (h *Handler) ResetStaffPassword(w http.ResponseWriter, r *http.Request) error {
+	p, _ := PrincipalFrom(r.Context())
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		return httpx.BadRequest("invalid id")
+	}
+	var in struct {
+		NewPassword string `json:"new_password"`
+	}
+	if err := httpx.Decode(r, &in); err != nil {
+		return err
+	}
+	if id == p.UserID {
+		return httpx.BadRequest("Change your own password from your account menu.")
+	}
+	if err := checkNewPassword(in.NewPassword); err != nil {
+		return err
+	}
+	err = h.store.ResetPassword(r.Context(), p.Role, id, in.NewPassword)
+	if errors.Is(err, ErrNotFound) {
+		return httpx.NotFound("no one with that id")
+	}
+	if errors.Is(err, ErrNotAllowed) {
+		return httpx.Forbidden("Only the owner can reset a manager’s password.")
+	}
+	if err != nil {
+		return err
+	}
+	slog.Info("password reset", "user", id, "by", p.UserID)
+	w.WriteHeader(http.StatusNoContent)
+	return nil
 }

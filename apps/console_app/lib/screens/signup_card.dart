@@ -1,5 +1,6 @@
 import 'package:core/core.dart' show ApiException;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/console_api.dart';
@@ -51,6 +52,112 @@ Future<void> issueSignupCode(BuildContext context, WidgetRef ref, Installation s
       ),
       actions: [FilledButton(onPressed: () => Navigator.pop(c), child: const Text('Done'))],
     ),
+  );
+}
+
+/// The message to send a shop's owner with their password reset code.
+String ownerResetMessage(String shopName, NewSignupCode code) =>
+    'NK Flow: your password reset code for $shopName is ${code.code}\n'
+    'On the NK Flow sign-in screen, tap “Forgot password?” and enter your email, this code and a new password.\n'
+    'It works once, until ${when(code.expiresAt.toLocal())}. Don’t share it with anyone.';
+
+/// Makes a one-time code that lets [shop]'s owner, who forgot their password,
+/// choose a new one on the sign-in screen, and shows it once. Staff passwords
+/// are reset by a manager in the shop; only the owner's needs this.
+Future<void> issueOwnerReset(BuildContext context, WidgetRef ref, Installation shop) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: Text('Reset ${shop.name}’s owner password?'),
+      content: const SizedBox(
+        width: 460,
+        child: Text(
+          'For an owner who forgot their password. You get a one-time code to send them; on the sign-in screen '
+          'they tap “Forgot password?” and choose a new password. Whoever has the code can take over the owner’s '
+          'account for 24 hours, so send it only to the owner, on a number you know is theirs.',
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Make reset code')),
+      ],
+    ),
+  );
+  if (ok != true || !context.mounted) return;
+  NewSignupCode code;
+  try {
+    code = await ref.read(consoleApiProvider).newOwnerReset(shop.id);
+  } on ApiException catch (e) {
+    if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    return;
+  }
+  if (!context.mounted) return;
+  await showDialog<void>(
+    context: context,
+    builder: (c) {
+      final theme = Theme.of(c);
+      void copy(String text, String what) {
+        Clipboard.setData(ClipboardData(text: text));
+        ScaffoldMessenger.maybeOf(c)?.showSnackBar(SnackBar(content: Text('$what copied')));
+      }
+
+      return AlertDialog(
+        title: Text('Owner reset code for ${shop.name}'),
+        content: SizedBox(
+          width: 460,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 12),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.primaryContainer,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: SelectableText(
+                    code.code,
+                    style: theme.textTheme.headlineMedium?.copyWith(
+                      color: theme.colorScheme.onPrimaryContainer,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 3,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Works once, until ${when(code.expiresAt.toLocal())}, and only for this shop. It won’t be shown '
+                'again; you get an alert when it’s used.',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+              ),
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                alignment: WrapAlignment.center,
+                children: [
+                  FilledButton.tonalIcon(
+                    onPressed: () => copy(code.code, 'Code'),
+                    icon: const Icon(Icons.copy, size: 18),
+                    label: const Text('Copy code'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () => copy(ownerResetMessage(shop.name, code), 'Message'),
+                    icon: const Icon(Icons.chat_outlined, size: 18),
+                    label: const Text('Copy message for WhatsApp'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        actions: [FilledButton(onPressed: () => Navigator.pop(c), child: const Text('Done'))],
+      );
+    },
   );
 }
 
@@ -185,6 +292,17 @@ class SignupCard extends ConsumerWidget {
                     ),
             ],
           ),
+          if (shop.activated) ...[
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: () => issueOwnerReset(context, ref, shop),
+                icon: const Icon(Icons.key_outlined, size: 18),
+                label: const Text('Owner password reset'),
+              ),
+            ),
+          ],
         ],
       ),
     );

@@ -306,7 +306,7 @@ class ErrorGroup {
   /// `pos` or `inventory`.
   final String app;
 
-  /// `network_error` or `exception`.
+  /// `network_error`, `exception` or `user_report` (typed by a person).
   final String kind;
   final String message;
   final int count;
@@ -318,6 +318,7 @@ class ErrorGroup {
   final DateTime lastAt;
 
   bool get isNetwork => kind == 'network_error';
+  bool get isReport => kind == 'user_report';
   String get appName => app == 'pos' ? 'POS' : 'Inventory';
 }
 

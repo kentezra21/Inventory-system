@@ -109,6 +109,25 @@ void main() {
     expect(find.text('Waiting for sign-up'), findsWidgets);
   });
 
+  testWidgets('an owner who forgot their password gets a reset code', (tester) async {
+    final c = await pumpConsole(tester, const Size(1440, 900));
+    await signIn(tester);
+    await go(tester, c, '/shops/demo-shop-2');
+    await tester.scrollUntilVisible(find.text('Owner password reset'), 300, scrollable: find.byType(Scrollable).first);
+    await tester.tap(find.text('Owner password reset'));
+    await settle(tester);
+    await tester.tap(find.text('Make reset code'));
+    await settle(tester);
+    expect(demo.ownerResets, ['demo-shop-2']);
+    final code = tester
+        .widget<SelectableText>(find.descendant(of: find.byType(AlertDialog), matching: find.byType(SelectableText)))
+        .data!;
+    expect(code, matches(RegExp(r'^[346789ABCDEFGHJKMNPQRTUVWXY]{4}(-[346789ABCDEFGHJKMNPQRTUVWXY]{4}){2}$')));
+    expect(find.text('Copy message for WhatsApp'), findsOneWidget);
+    await tester.tap(find.text('Done'));
+    await settle(tester);
+  });
+
   testWidgets('an owner’s shops are grouped under their business', (tester) async {
     final c = await pumpConsole(tester, const Size(1440, 900));
     await signIn(tester);

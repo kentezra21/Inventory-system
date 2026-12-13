@@ -40,7 +40,9 @@ For phones:
 ```
 
 The Android apps are obfuscated, which makes them much harder to take apart. The signing key lives in
-`%USERPROFILE%\.nkflow`; **back it up**, because Android only installs updates signed with the same key. Keep
+`%USERPROFILE%\.nkflow`; **back it up**, because Android only installs updates signed with the same key.
+The key was replaced on 1 November 2026 (version 1.2.2), after the earlier one was lost: phones with 1.2.1 or older
+must uninstall the old app, once its sales are uploaded, before installing 1.2.2 (see [links.md](links.md)). Keep
 `installer\out\symbols\…` with each release: crash reports from obfuscated apps can only be read with them.
 
 ## At the shop

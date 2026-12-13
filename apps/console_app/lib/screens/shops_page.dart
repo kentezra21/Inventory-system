@@ -459,7 +459,7 @@ class _AddShopDialogState extends ConsumerState<_AddShopDialog> {
 
 /// The page a new shop opens to download NK Flow and set up, with its code.
 String signupLink(NewSignupCode code) =>
-    '${ConsoleConfig.demoMode ? 'https://console.example.com' : ConsoleConfig.baseUrl}/get?code=${code.code}';
+    '${ConsoleConfig.demoMode ? 'https://console.example.com' : ConsoleConfig.publicUrl}/get?code=${code.code}';
 
 /// The message to send a shop's owner with their sign-up code.
 String signupMessage(String shopName, NewSignupCode code) =>
