@@ -117,6 +117,24 @@ func run() error {
 		control.WithDownloads(os.Getenv("CONTROL_DOWNLOADS_DIR")),
 		control.WithTrustedIPHeader(strings.TrimSpace(os.Getenv("TRUSTED_IP_HEADER"))),
 	}
+	// Remote addresses for shops that run their own server (see
+	// internal/control/remote.go): all four, or none.
+	cf := map[string]string{}
+	for _, k := range []string{"CONTROL_CLOUDFLARE_API_TOKEN", "CONTROL_CLOUDFLARE_ACCOUNT_ID", "CONTROL_CLOUDFLARE_ZONE_ID", "CONTROL_SHOP_DOMAIN"} {
+		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+			cf[k] = v
+		}
+	}
+	switch len(cf) {
+	case 4:
+		opts = append(opts, control.WithRemoteAddresses(control.NewCloudflare(cf["CONTROL_CLOUDFLARE_API_TOKEN"],
+			cf["CONTROL_CLOUDFLARE_ACCOUNT_ID"], cf["CONTROL_CLOUDFLARE_ZONE_ID"], cf["CONTROL_SHOP_DOMAIN"])))
+		slog.Info("remote addresses on", "domain", cf["CONTROL_SHOP_DOMAIN"])
+	case 0:
+		slog.Warn("CONTROL_CLOUDFLARE_* is not set: shops get no remote address")
+	default:
+		return errors.New("remote addresses need all of CONTROL_CLOUDFLARE_API_TOKEN, CONTROL_CLOUDFLARE_ACCOUNT_ID, CONTROL_CLOUDFLARE_ZONE_ID and CONTROL_SHOP_DOMAIN")
+	}
 	if path := strings.TrimSpace(os.Getenv("CONTROL_FIREBASE_KEY")); path != "" {
 		fcm, err := control.LoadFCM(path)
 		if err != nil {

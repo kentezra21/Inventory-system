@@ -50,7 +50,7 @@ Step "Sending the deploy files to ${target}:$RemoteDir"
 $files = Join-Path $out 'files'
 if (Test-Path $files) { Remove-Item $files -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $files | Out-Null
-foreach ($name in @('docker-compose.yml', '.env.example', 'init.sh', 'add-shop.sh', 'backup.sh')) {
+foreach ($name in @('docker-compose.yml', '.env.example', 'init.sh', 'add-shop.sh', 'backup.sh', 'reset-console-password.sh')) {
     # Linux line endings, whatever the checkout has.
     $text = [IO.File]::ReadAllText((Join-Path $here $name)) -replace "`r`n", "`n"
     [IO.File]::WriteAllText((Join-Path $files $name), $text, (New-Object Text.UTF8Encoding $false))

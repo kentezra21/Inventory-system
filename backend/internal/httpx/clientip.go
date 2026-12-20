@@ -22,12 +22,27 @@ import (
 // X-Forwarded-For) are never trusted on their own.
 func ClientIPFrom(header string) func(http.Handler) http.Handler {
 	if header == "" {
-		return middleware.ClientIPFromRemoteAddr
+		return fromLocalTunnel
 	}
 	fromHeader := middleware.ClientIPFromHeader(header)
 	return func(next http.Handler) http.Handler {
 		return middleware.ClientIPFromRemoteAddr(fromHeader(next))
 	}
+}
+
+// fromLocalTunnel uses the connection's address, except for connections from
+// this machine carrying CF-Connecting-IP: those come through cloudflared on
+// the shop's PC (see package remote), and the header is the visitor's
+// address. Only someone already on the PC could send it themselves.
+func fromLocalTunnel(next http.Handler) http.Handler {
+	viaTunnel := middleware.ClientIPFromHeader("CF-Connecting-IP")(next)
+	return middleware.ClientIPFromRemoteAddr(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if middleware.GetClientIPAddr(r.Context()).IsLoopback() {
+			viaTunnel.ServeHTTP(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	}))
 }
 
 // ClientIP is the address ClientIPFrom recorded, or "unknown" when there is

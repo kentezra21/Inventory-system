@@ -2,6 +2,22 @@
 
 Owners and managers on **Pro** ("Low-stock phone alerts") get a notification on their phone when a product runs low or out. It arrives **anywhere, even with the app closed**.
 
+## Sales alerts
+
+Owners can also get a notification for sales (Pro: "Sales phone alerts", switchable per shop in the console):
+
+- The first sale after a quiet spell arrives at once: **Sale 450.00 · Grace**. Sales in the next 3 minutes come
+  together in one alert: **4 sales · 1,250.00**. A busy shop doesn't buzz the phone every minute.
+- Every sales alert shows the day's total: *Duka Bora · Today: 23 sales, 12,400.00*. There's one sales notification
+  a day on the phone, updated in place, rather than a pile of them.
+- Sales made offline say so when they upload: **Sale 450.00 (made offline)**.
+- They're on for the owner's phone and off for managers' phones. In Inventory, the settings menu has **Sales alerts
+  on this phone: on/off**. On Android they have their own channel, *Sales alerts*, so the phone can mute sales and
+  keep stock alerts.
+- Tapping one opens the dashboard.
+
+They travel the same way as low-stock alerts, below, and arrive anywhere, even with the app closed.
+
 ## How it works
 
 ```

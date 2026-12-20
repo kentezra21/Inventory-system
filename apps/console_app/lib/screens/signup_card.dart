@@ -184,6 +184,7 @@ class SignupCard extends ConsumerWidget {
         [
           if (shop.activatedAt != null) 'on ${when(shop.activatedAt!.toLocal())}',
           if (shop.activatedFrom.isNotEmpty) 'from ${shop.activatedFrom}',
+          if (shop.remoteUrl.isNotEmpty) '· opens from anywhere at ${shop.remoteUrl}',
         ].join(' '),
       ),
       _ when code == null => (

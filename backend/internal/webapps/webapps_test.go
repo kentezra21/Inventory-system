@@ -22,7 +22,7 @@ func TestServesAppsWithInAppRoutes(t *testing.T) {
 	}
 	r := chi.NewRouter()
 	Mount(r, dir)
-	r.Method(http.MethodGet, "/api/v1/connect", Connect("8080", ""))
+	r.Method(http.MethodGet, "/api/v1/connect", Connect("8080", "", nil))
 	srv := httptest.NewServer(r)
 	defer srv.Close()
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -74,11 +74,13 @@ func TestServesAppsWithInAppRoutes(t *testing.T) {
 // A hosted shop shows its public address, not the container's private ones.
 func TestConnectShowsPublicURL(t *testing.T) {
 	rec := httptest.NewRecorder()
-	Connect("8080", "https://duka.example.com").ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	Connect("8080", "https://duka.example.com", func() string { return "https://duka-2.example.com" }).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
 	var out struct {
-		URLs []string `json:"urls"`
+		URLs   []string `json:"urls"`
+		Remote string   `json:"remote_url"`
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || len(out.URLs) != 1 || out.URLs[0] != "https://duka.example.com" {
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || len(out.URLs) != 1 || out.URLs[0] != "https://duka.example.com" ||
+		out.Remote != "https://duka-2.example.com" {
 		t.Fatalf("connect: %d %s", rec.Code, rec.Body)
 	}
 }

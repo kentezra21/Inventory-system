@@ -11,6 +11,7 @@ import '../auth/session_store.dart';
 abstract final class Feature {
   static const charts = 'charts';
   static const lowStockPush = 'low_stock_push';
+  static const salesPush = 'sales_push';
   static const staffPerformance = 'staff_performance';
   static const productInsights = 'product_insights';
   static const expiryTracking = 'expiry_tracking';

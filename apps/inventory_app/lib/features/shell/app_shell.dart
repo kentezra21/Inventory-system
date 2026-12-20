@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../ui/format.dart';
+import '../alerts/push_alerts.dart';
 import '../alerts/stock_alerts.dart';
 import '../employee/employee_gate.dart';
 import '../settings/connect_phone_page.dart';
@@ -280,7 +281,28 @@ List<PopupMenuEntry<void>> _settingsItems(BuildContext context) => [
     onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const ConnectPhonePage())),
     child: const Row(children: [Icon(Icons.qr_code_2_rounded, size: 18), SizedBox(width: 12), Text('Connect a phone')]),
   ),
+  ..._salesAlertsItem(context),
 ];
+
+/// Sales alerts on this phone, on or off: shown once the phone gets alerts
+/// and the plan has sales alerts (Pro).
+List<PopupMenuEntry<void>> _salesAlertsItem(BuildContext context) {
+  final c = ProviderScope.containerOf(context, listen: false);
+  if (!c.read(pushActiveProvider) || !c.read(licenseInfoProvider).has(Feature.salesPush)) return const [];
+  final on = c.read(salesAlertsProvider);
+  return [
+    PopupMenuItem(
+      onTap: () => setSalesAlerts(c, !on),
+      child: Row(
+        children: [
+          Icon(on ? Icons.notifications_active_outlined : Icons.notifications_off_outlined, size: 18),
+          const SizedBox(width: 12),
+          Flexible(child: Text(on ? 'Sales alerts on this phone: on' : 'Sales alerts on this phone: off')),
+        ],
+      ),
+    ),
+  ];
+}
 
 class _UserCard extends StatelessWidget {
   const _UserCard({required this.user, required this.onLogout});

@@ -68,8 +68,14 @@ class DemoBackend implements HttpClientAdapter {
   final scanStaff = <String, bool>{};
   int get _slotsUsed => captureDevices.length + scanStaff.values.where((v) => v).length;
 
-  /// Phones registered for low-stock alerts.
+  /// Phones registered for alerts.
   final pushDevices = <String>{};
+
+  /// Each registered phone's choice of sales alerts: token → on.
+  final pushSales = <String, bool>{};
+
+  /// The shop's remote address (opens it away from its Wi-Fi), if it has one.
+  String? remoteUrl;
 
   /// Staff whose password a manager reset, in order: user ids.
   final passwordResets = <String>[];
@@ -269,14 +275,20 @@ class DemoBackend implements HttpClientAdapter {
       return _json(200, {
         'urls': ['http://192.168.1.20:8080', 'http://10.0.0.5:8080'],
         'port': '8080',
+        'remote_url': ?remoteUrl,
       });
     }
     if (path == '/push/devices') {
       if (role != 'owner' && role != 'admin' && role != 'manager') return _forbidden();
       final token = body['token'] as String? ?? '';
-      if (method == 'POST') pushDevices.add(token);
-      if (method == 'DELETE') pushDevices.remove(token);
-      return ResponseBody.fromString('', 204);
+      if (method == 'DELETE') {
+        pushDevices.remove(token);
+        return ResponseBody.fromString('', 204);
+      }
+      pushDevices.add(token);
+      final sales = body['sales'] as bool? ?? pushSales[token] ?? (role == 'owner' || role == 'admin');
+      pushSales[token] = sales;
+      return _json(200, {'sales': sales});
     }
     if (path == '/staff' || path.startsWith('/staff/')) {
       if (role != 'owner' && role != 'admin' && role != 'manager') return _forbidden();
@@ -1754,6 +1766,7 @@ class DemoBackend implements HttpClientAdapter {
           for (final f in [
             'charts',
             'low_stock_push',
+            'sales_push',
             'staff_performance',
             'product_insights',
             'expiry_tracking',
@@ -1785,6 +1798,7 @@ class DemoBackend implements HttpClientAdapter {
       'catalog': [
         {'key': 'charts', 'label': 'Dashboard charts'},
         {'key': 'low_stock_push', 'label': 'Low-stock phone alerts'},
+        {'key': 'sales_push', 'label': 'Sales phone alerts'},
         {'key': 'staff_performance', 'label': 'Staff & customer performance'},
         {'key': 'product_insights', 'label': 'Product insights'},
         {'key': 'expiry_tracking', 'label': 'Expiry tracking'},
