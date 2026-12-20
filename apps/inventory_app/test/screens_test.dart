@@ -646,6 +646,23 @@ void main() {
     expect(find.text('http://10.0.0.5:8080/pos/'), findsOneWidget);
   });
 
+  testWidgets('with a remote address, the owner\'s phone connects from anywhere', (tester) async {
+    final c = await pumpApp(tester, const Size(1440, 1400));
+    demo.remoteUrl = 'https://duka-bora.nkflow.tech';
+    await signIn(tester, c, 'owner@shop.com');
+    await visit(tester, c, '/dashboard');
+    await tester.tap(find.byTooltip('Shop settings'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Connect a phone'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+    await tester.pumpAndSettle();
+    expect(find.text('FROM ANYWHERE'), findsOneWidget);
+    expect(find.text('https://duka-bora.nkflow.tech/inventory/'), findsOneWidget);
+    expect(find.text('https://duka-bora.nkflow.tech/pos/'), findsOneWidget);
+    // The shop's Wi-Fi codes are still there, for the tills.
+    expect(find.text('http://192.168.1.20:8080/pos/'), findsOneWidget);
+  });
+
   testWidgets('cashier-level staff do not see receipt details', (tester) async {
     final c = await pumpApp(tester, const Size(390, 844));
     await signIn(tester, c, 'clerk@shop.com');

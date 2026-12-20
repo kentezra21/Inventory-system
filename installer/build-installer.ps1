@@ -9,6 +9,7 @@
     apps\NK Flow POS.exe, apps\NK Flow Inventory.exe
                                  their windows, with their own taskbar icons
     pgsql\                       PostgreSQL (bin, lib, share only)
+    cloudflared\cloudflared.exe   connects the shop to its remote address
     redist\vc_redist.x64.exe     the Visual C++ runtime PostgreSQL needs
     scripts\                     setup, backup and removal scripts
     icons\
@@ -26,6 +27,7 @@ param(
     [string]$ControlUrl = '',
     [string]$ControlPublicKey = '',
     [string]$PostgresVersion = '17.11-2',
+    [string]$CloudflaredVersion = '2026.5.0',
     [switch]$SkipApps,
     [string]$Iscc = ''
 )
@@ -103,6 +105,25 @@ try {
     Pop-Location
     Remove-Item Env:\GOOS, Env:\GOARCH, Env:\CGO_ENABLED
 }
+
+# cloudflared ----------------------------------------------------------------
+# Connects the shop's server out to Cloudflare, for its remote address
+# (backend/internal/remote). Only a copy signed by Cloudflare is used.
+$cloudflared = Join-Path $cache "cloudflared-$CloudflaredVersion.exe"
+if (-not (Test-Path $cloudflared)) {
+    Step "Downloading cloudflared $CloudflaredVersion (about 50 MB, once)"
+    $url = "https://github.com/cloudflare/cloudflared/releases/download/$CloudflaredVersion/cloudflared-windows-amd64.exe"
+    Run 'curl.exe' @('-fL', '-o', "$cloudflared.part", $url)
+    Move-Item "$cloudflared.part" $cloudflared
+}
+$signature = Get-AuthenticodeSignature $cloudflared
+if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(^|, )O="?Cloudflare, Inc\.') {
+    Remove-Item $cloudflared
+    throw "cloudflared isn't signed by Cloudflare ($($signature.Status)); deleted it. Run the build again."
+}
+Step 'Adding cloudflared'
+New-Item -ItemType Directory -Force -Path (Join-Path $payload 'cloudflared') | Out-Null
+Copy-Item $cloudflared (Join-Path $payload 'cloudflared\cloudflared.exe')
 
 # PostgreSQL -----------------------------------------------------------------
 $zip = Join-Path $cache "postgresql-$PostgresVersion-windows-x64-binaries.zip"

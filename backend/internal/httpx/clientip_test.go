@@ -25,6 +25,22 @@ func TestClientIPIgnoresSpoofedHeaders(t *testing.T) {
 	if got := clientIPOf(t, "", req); got != "192.168.1.30" {
 		t.Fatalf("direct: got %q, want the connection's address", got)
 	}
+	// From another machine Cloudflare's header counts for nothing; from this
+	// one it's cloudflared, passing on the visitor's address.
+	req.Header.Set("CF-Connecting-IP", "41.60.1.9")
+	if got := clientIPOf(t, "", req); got != "192.168.1.30" {
+		t.Fatalf("direct with a made-up CF-Connecting-IP: got %q", got)
+	}
+	local := httptest.NewRequest(http.MethodPost, "/", nil)
+	local.RemoteAddr = "127.0.0.1:52000"
+	if got := clientIPOf(t, "", local); got != "127.0.0.1" {
+		t.Fatalf("from this PC: got %q", got)
+	}
+	local.Header.Set("CF-Connecting-IP", "41.60.1.9")
+	if got := clientIPOf(t, "", local); got != "41.60.1.9" {
+		t.Fatalf("through cloudflared on this PC: got %q, want the visitor's", got)
+	}
+	req.Header.Del("CF-Connecting-IP")
 	if got := clientIPOf(t, "CF-Connecting-IP", req); got != "192.168.1.30" {
 		t.Fatalf("behind a proxy, a request without its header: got %q, want the connection's address", got)
 	}

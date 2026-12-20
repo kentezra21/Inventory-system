@@ -34,6 +34,8 @@ const (
 	FeatureCharts Feature = "charts"
 	// Low-stock notifications on the manager's phone; Basic shows them on the dashboard only.
 	FeatureLowStockPush Feature = "low_stock_push"
+	// Sales notifications on the owner's phone, grouped when the shop is busy.
+	FeatureSalesPush Feature = "sales_push"
 	// Employee and customer performance reports.
 	FeatureStaffPerformance Feature = "staff_performance"
 	// Fast and slow movers, time to sell out.
@@ -65,6 +67,7 @@ type FeatureInfo struct {
 var Catalog = []FeatureInfo{
 	{FeatureCharts, "Dashboard charts", "Sales, hourly and staff charts with drill-down. Without it the dashboard shows tables."},
 	{FeatureLowStockPush, "Low-stock phone alerts", "Notifications on the manager's phone when stock runs low."},
+	{FeatureSalesPush, "Sales phone alerts", "A notification on the owner's phone for each sale, grouped when the shop is busy, with the day's total."},
 	{FeatureStaffPerformance, "Staff & customer performance", "How each employee and customer performs over time."},
 	{FeatureProductInsights, "Product insights", "Fast and slow movers, and how long stock takes to sell out."},
 	{FeatureExpiryTracking, "Expiry tracking", "Expiry dates on stock, with warnings before food expires."},

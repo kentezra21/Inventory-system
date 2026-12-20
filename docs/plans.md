@@ -11,6 +11,7 @@ the shop's server enforces it, even while offline; the apps grey out what the pl
 | Devices that may scan barcodes and enter stock | 1 | 4 |
 | Manager dashboard | tables | charts with drill-down |
 | Low-stock alerts | on the dashboard | on the dashboard and the manager's phone |
+| Sales alerts on the owner's phone (each sale, grouped when busy, with the day's total) | no | yes |
 | Staff and customer performance | no | yes |
 | Product insights: fast and slow movers, time to sell out | no | yes |
 | Expiry tracking | no | yes |

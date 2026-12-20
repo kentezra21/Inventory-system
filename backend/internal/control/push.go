@@ -13,7 +13,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/kentezra21/inventory-system/backend/internal/httpx"
-	"github.com/kentezra21/inventory-system/backend/internal/license"
 )
 
 // WithPusher delivers shops' phone alerts; without it shops are told push
@@ -87,17 +86,23 @@ func (hd *Handler) Push(w http.ResponseWriter, r *http.Request) error {
 	case len(m.Data) > 10 || len(m.Tag) > 100:
 		return httpx.BadRequest("too much data")
 	}
+	if m.Kind == "" {
+		m.Kind = "stock"
+	}
+	kind, ok := pushKinds[m.Kind]
+	if !ok {
+		return httpx.BadRequest("kind must be stock or sales")
+	}
 
-	// The shop's plan must include phone alerts, and not be locked.
+	// The shop's plan must include this kind of phone alert, and not be locked.
 	sub, name, err := hd.store.Subscription(r.Context(), id)
 	if err != nil {
 		return err
 	}
 	now := hd.now()
 	state := sub.Entitlement(id, name, hd.lic.Support, now).Evaluate(now, hd.lic.Location)
-	if !state.Has(license.FeatureLowStockPush) {
-		return &httpx.Error{Status: http.StatusForbidden, Code: "plan_feature",
-			Message: "Low-stock phone alerts are part of NK Flow Pro."}
+	if !state.Has(kind.feature) {
+		return &httpx.Error{Status: http.StatusForbidden, Code: "plan_feature", Message: kind.upsell}
 	}
 	if state.Locked {
 		return &httpx.Error{Status: http.StatusPaymentRequired, Code: "locked", Message: "This shop's subscription is locked."}

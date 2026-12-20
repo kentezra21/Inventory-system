@@ -63,6 +63,9 @@ type Installation struct {
 	License      license.State `json:"license"` // the effective entitlement, evaluated now
 	DevicesInUse int           `json:"devices_in_use"`
 	ShopBilling  string        `json:"shop_billing"` // as the shop last reported it
+	// RemoteURL is where the shop's apps open away from its Wi-Fi; only on
+	// a single shop's page.
+	RemoteURL string `json:"remote_url,omitempty"`
 }
 
 type Incident struct {

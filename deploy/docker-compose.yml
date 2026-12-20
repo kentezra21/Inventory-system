@@ -44,6 +44,11 @@ services:
       CONTROL_SUPPORT_CONTACT: ${CONTROL_SUPPORT_CONTACT:-}
       CONTROL_TIMEZONE: ${CONTROL_TIMEZONE:-Africa/Nairobi}
       CONTROL_FIREBASE_KEY: ${CONTROL_FIREBASE_KEY:-}
+      # Remote addresses for shops that run their own server (docs/hosting.md).
+      CONTROL_CLOUDFLARE_API_TOKEN: ${CONTROL_CLOUDFLARE_API_TOKEN:-}
+      CONTROL_CLOUDFLARE_ACCOUNT_ID: ${CONTROL_CLOUDFLARE_ACCOUNT_ID:-}
+      CONTROL_CLOUDFLARE_ZONE_ID: ${CONTROL_CLOUDFLARE_ZONE_ID:-}
+      CONTROL_SHOP_DOMAIN: ${CONTROL_SHOP_DOMAIN:-}
       CONTROL_DOWNLOADS_DIR: /downloads
       CORS_ORIGINS: ${CONTROL_CORS_ORIGINS:?set CONTROL_CORS_ORIGINS in .env}
       # Cloudflare sets it on every request; the tunnel is the only way in.

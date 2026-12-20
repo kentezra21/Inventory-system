@@ -37,6 +37,8 @@ type Handler struct {
 	// ipHeader is the header a proxy sets to the client's address; empty
 	// uses the connection's. See httpx.ClientIPFrom.
 	ipHeader string
+	// remotes gives shops remote addresses; nil without Cloudflare set up.
+	remotes *remotes
 }
 
 // WithTrustedIPHeader reads clients' addresses, for rate limits, from the
@@ -212,7 +214,13 @@ func (hd *Handler) Heartbeat(w http.ResponseWriter, r *http.Request) error {
 			deliver(hd.notifier, a)
 		}
 	}
-	return httpx.JSON(w, http.StatusOK, map[string]any{"ok": true, "received": len(hb.Events), "entitlement": signed})
+	reply := map[string]any{"ok": true, "received": len(hb.Events), "entitlement": signed}
+	if hd.remotes != nil {
+		if rem := hd.remotes.forHeartbeat(r.Context(), id, name, HashToken(token), hb.RemotePort); rem != nil {
+			reply["remote"] = rem
+		}
+	}
+	return httpx.JSON(w, http.StatusOK, reply)
 }
 
 // Console --------------------------------------------------------------------
@@ -316,6 +324,9 @@ func (hd *Handler) Get(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if inst.RemoteURL, err = hd.store.RemoteURL(ctx, id); err != nil {
+		return err
+	}
 	up, err := hd.store.Uptime(ctx, id, now)
 	if err != nil {
 		return err
@@ -372,6 +383,9 @@ func (hd *Handler) Delete(w http.ResponseWriter, r *http.Request) error {
 	id, err := idParam(r)
 	if err != nil {
 		return err
+	}
+	if hd.remotes != nil {
+		hd.remotes.release(r.Context(), id)
 	}
 	if err := hd.store.DeleteInstallation(r.Context(), id); errors.Is(err, ErrNotFound) {
 		return httpx.NotFound("installation not found")

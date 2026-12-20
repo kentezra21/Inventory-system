@@ -113,6 +113,25 @@ flutter build apk --dart-define=CONTROL_URL=https://nkflow-vps.<your-tailnet>.ts
 
 Add that address to the control plane's `CORS_ORIGINS` if you use the web console.
 
+### The console on your PC's desktop
+
+```
+.\scripts\install-console.ps1
+```
+
+It builds the console, connected to the VPS, as a program with its own window and a desktop shortcut. It runs at
+`http://localhost:5199`, which must be in `CONTROL_CORS_ORIGINS`. Run it again after changing the console app.
+
+### Forgot the console password
+
+`publish.ps1` puts `reset-console-password.sh` on the VPS. From your PC:
+
+```
+ssh -t root@nkflow-vps /opt/nkflow/reset-console-password.sh
+```
+
+It asks for a new password twice, and ends a 15-minute lockout. Shops, licences and the signing key aren't touched.
+
 ## 2. The domain and Cloudflare Tunnel (after buying the domain)
 
 1. Make a Cloudflare account, **Add a site** with your domain, Free plan. Cloudflare shows two nameservers.
@@ -234,6 +253,42 @@ docker compose start shop-mama-duka
 ```
 
 Try it once before you need it.
+
+## 8. Remote addresses for shops on their own PC
+
+A shop installed on its own PC works on its Wi-Fi. With remote addresses on, it also gets
+`https://<shop>.nkflow.tech`, so the owner and managers open Inventory (and the till) on any Wi-Fi or mobile data.
+The shop's PC connects out to Cloudflare with `cloudflared`, which the installer includes (signed by Cloudflare):
+no port is opened on the shop's router. Tills on the shop's Wi-Fi keep using the PC's local address, so they still
+sell when the internet is down.
+
+It's automatic: the console makes the address the first time the shop's server reports in after activation, and
+sends it the tunnel's token. The address follows the shop's name (`Mama's Duka` → `mamas-duka`), and stays the same
+when the shop moves to a new PC. It shows on the shop's page in the console and under **Connect a phone** in
+Inventory (**From anywhere**). Deleting the shop removes it.
+
+To switch it on, once:
+
+1. **The API token.** Cloudflare → **My Profile → API Tokens → Create Token → Custom token**:
+   - Permissions: **Account / Cloudflare Tunnel / Edit** and **Zone / DNS / Edit**.
+   - Zone resources: **Include / Specific zone / nkflow.tech**.
+   - Create it and copy it. It's shown once.
+2. **The account and zone IDs.** Cloudflare → your domain's **Overview** page, right-hand side: **Account ID** and
+   **Zone ID**.
+3. **On the VPS:**
+
+   ```
+   cd /opt/nkflow
+   read -rsp "API token: " V; echo; sed -i "s|^CONTROL_CLOUDFLARE_API_TOKEN=.*|CONTROL_CLOUDFLARE_API_TOKEN=$V|" .env; unset V
+   nano .env   # CONTROL_CLOUDFLARE_ACCOUNT_ID, CONTROL_CLOUDFLARE_ZONE_ID, CONTROL_SHOP_DOMAIN=nkflow.tech
+   docker compose up -d control
+   docker compose logs control | grep "remote addresses"
+   ```
+
+   The log says `remote addresses on`.
+
+Shops need version 1.4.0 or later: an older shop server has no `cloudflared` and gets no address. If the token is
+wrong, the console logs `remote address not made` with Cloudflare's reason, and tries again every 10 minutes.
 
 ## What's on the VPS
 

@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+
+	"github.com/kentezra21/inventory-system/backend/internal/license"
 )
 
 // PushMessage is one notification, sent to each of Tokens.
@@ -25,6 +27,21 @@ type PushMessage struct {
 	Body   string            `json:"body"`
 	Tag    string            `json:"tag"`
 	Data   map[string]string `json:"data"`
+	// Kind is "stock" (or empty, from shops older than sales alerts) or
+	// "sales": the plan feature it needs and the phone's channel.
+	Kind string `json:"kind"`
+}
+
+// pushKinds are each kind of alert's plan feature, its Android notification
+// channel (the app creates both), and what the shop is told on a plan
+// without it.
+var pushKinds = map[string]struct {
+	feature license.Feature
+	channel string
+	upsell  string
+}{
+	"stock": {license.FeatureLowStockPush, "stock_alerts", "Low-stock phone alerts are part of NK Flow Pro."},
+	"sales": {license.FeatureSalesPush, "sales_alerts", "Sales phone alerts are part of NK Flow Pro."},
 }
 
 // PushResult says how many phones got it, and which tokens are dead (the
@@ -171,7 +188,11 @@ func (f *FCM) Push(ctx context.Context, m PushMessage) (PushResult, error) {
 }
 
 func (f *FCM) send(ctx context.Context, access, token string, m PushMessage) (dead bool, err error) {
-	notification := map[string]any{"channel_id": "stock_alerts"}
+	kind, ok := pushKinds[m.Kind]
+	if !ok {
+		kind = pushKinds["stock"]
+	}
+	notification := map[string]any{"channel_id": kind.channel}
 	if m.Tag != "" {
 		notification["tag"] = m.Tag
 	}

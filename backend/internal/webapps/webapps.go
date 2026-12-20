@@ -68,8 +68,9 @@ func serve(w http.ResponseWriter, r *http.Request, root, rel string) {
 // Connect is GET /api/v1/connect: the addresses phones and tablets on the
 // shop's network can reach this server at, for the "Connect a phone" QR code.
 // A hosted shop has one, publicURL; its machine's own addresses are private
-// to the server it runs on.
-func Connect(port, publicURL string) httpx.HandlerFunc {
+// to the server it runs on. remote_url, when the shop has one, opens it from
+// anywhere (see package remote).
+func Connect(port, publicURL string, remoteURL func() string) httpx.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) error {
 		urls := []string{}
 		if publicURL != "" {
@@ -79,7 +80,13 @@ func Connect(port, publicURL string) httpx.HandlerFunc {
 				urls = append(urls, "http://"+net.JoinHostPort(ip, port))
 			}
 		}
-		return httpx.JSON(w, http.StatusOK, map[string]any{"urls": urls, "port": port})
+		out := map[string]any{"urls": urls, "port": port}
+		if remoteURL != nil {
+			if u := remoteURL(); u != "" {
+				out["remote_url"] = u
+			}
+		}
+		return httpx.JSON(w, http.StatusOK, out)
 	}
 }
 

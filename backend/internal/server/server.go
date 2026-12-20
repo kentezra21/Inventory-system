@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -27,6 +28,7 @@ import (
 	"github.com/kentezra21/inventory-system/backend/internal/offline"
 	"github.com/kentezra21/inventory-system/backend/internal/products"
 	"github.com/kentezra21/inventory-system/backend/internal/push"
+	"github.com/kentezra21/inventory-system/backend/internal/remote"
 	"github.com/kentezra21/inventory-system/backend/internal/sales"
 	"github.com/kentezra21/inventory-system/backend/internal/settings"
 	"github.com/kentezra21/inventory-system/backend/internal/shifts"
@@ -72,10 +74,30 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, lic *entitl
 	if cfg.ControlPublicKey != "" {
 		pinned, _ = license.ParsePublicKey(cfg.ControlPublicKey) // checked at startup
 	}
+	// A shop's own PC with cloudflared installed gets a remote address from
+	// the control plane; a shop hosted on the developer's server
+	// (PUBLIC_URL) already has one.
+	var tunnel *remote.Tunnel
+	remotePort := 0
+	if path := remote.Find(); path != "" && cfg.PublicURL == "" && cfg.ControlURL != "" {
+		tunnel = remote.New(path)
+		remotePort, _ = strconv.Atoi(port(cfg.Addr))
+		go func() {
+			<-ctx.Done()
+			tunnel.Stop()
+		}()
+	}
 	activationS := activation.New(pool, lic, cfg.ControlURL, cfg.ControlToken, pinned, cfg.Version,
 		func(ctx context.Context, token string, revoked func()) {
 			rep := telemetry.NewReporter(cfg.ControlURL, token, cfg.Version, pool, telemetryStore, lic)
 			rep.OnRevoked = revoked
+			if tunnel != nil {
+				rep.RemotePort, rep.OnRemote = remotePort, tunnel.Set
+				rep.OnRevoked = func() {
+					tunnel.Stop() // the shop moved to another PC
+					revoked()
+				}
+			}
 			rep.Run(ctx)
 		})
 	if cfg.ControlURL != "" {
@@ -87,7 +109,9 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, lic *entitl
 	// Low-stock alerts to the owner's and managers' phones, through the control plane.
 	pushStore := push.NewStore(pool)
 	pushH := push.NewHandler(pushStore)
-	go push.NewRelay(pushStore, lic, activationS.Connection).Run(ctx, hub)
+	relay := push.NewRelay(pushStore, lic, activationS.Connection)
+	relay.Location = cfg.Location
+	go relay.Run(ctx, hub)
 
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID, httpx.ClientIPFrom(cfg.TrustedIPHeader), requestLogger, middleware.Recoverer)
@@ -119,7 +143,13 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, lic *entitl
 
 	r.Route("/api/v1", func(r chi.Router) {
 		// Where phones on the shop's network can reach this server.
-		r.Method(http.MethodGet, "/connect", webapps.Connect(port(cfg.Addr), cfg.PublicURL))
+		remoteURL := func() string {
+			if tunnel == nil {
+				return ""
+			}
+			return tunnel.URL()
+		}
+		r.Method(http.MethodGet, "/connect", webapps.Connect(port(cfg.Addr), cfg.PublicURL, remoteURL))
 		r.Method(http.MethodPost, "/auth/login", h(authH.Login))
 		r.Method(http.MethodPost, "/auth/refresh", h(authH.Refresh))
 		r.Method(http.MethodPost, "/auth/join", h(authH.Join))

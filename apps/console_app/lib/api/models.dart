@@ -121,6 +121,7 @@ class Installation {
     this.devicesInUse = 0,
     this.activatedAt,
     this.activatedFrom = '',
+    this.remoteUrl = '',
     this.signupCode,
     this.cloneSuspectedAt,
   });
@@ -149,6 +150,7 @@ class Installation {
     devicesInUse: _int(j['devices_in_use']),
     activatedAt: _time(j['activated_at']),
     activatedFrom: j['activated_from'] as String? ?? '',
+    remoteUrl: j['remote_url'] as String? ?? '',
     signupCode: j['signup_code'] == null ? null : SignupCodeInfo.fromJson(_map(j['signup_code'])),
     cloneSuspectedAt: _time(j['clone_suspected_at']),
   );
@@ -188,6 +190,10 @@ class Installation {
 
   /// The address it activated from.
   final String activatedFrom;
+
+  /// Where the shop's apps open away from its Wi-Fi, e.g.
+  /// https://mama-duka.nkflow.tech; empty until it has one.
+  final String remoteUrl;
 
   /// The latest sign-up code (never the code itself).
   final SignupCodeInfo? signupCode;

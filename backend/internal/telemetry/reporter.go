@@ -36,6 +36,11 @@ type Heartbeat struct {
 	// enforcing, so the developer sees what the shop sees.
 	Devices int    `json:"devices"`
 	License string `json:"license"`
+	// RemotePort is the port this server listens on when it can run a
+	// Cloudflare tunnel (cloudflared is installed next to it); 0 when it
+	// can't, or is hosted behind the developer's own tunnel. The reply then
+	// carries the shop's remote address.
+	RemotePort int `json:"remote_port,omitempty"`
 }
 
 // Licensing is the shop's entitlement manager, as the reporter needs it.
@@ -60,6 +65,10 @@ type Reporter struct {
 	now                 func() time.Time
 	// OnRevoked runs once if the control plane disowns the token; Run then stops.
 	OnRevoked func()
+	// RemotePort is sent in heartbeats (see Heartbeat.RemotePort); OnRemote
+	// gets the remote address the replies carry.
+	RemotePort int
+	OnRemote   func(url, token string)
 }
 
 func NewReporter(controlURL, token, version string, pool *pgxpool.Pool, store *Store, lic Licensing) *Reporter {
@@ -131,6 +140,7 @@ func (r *Reporter) Send(ctx context.Context) error {
 		hb.Events = []Event{}
 	}
 	hb.License = string(r.lic.State().Billing)
+	hb.RemotePort = r.RemotePort
 	if hb.DBOK {
 		hb.Devices, _ = r.lic.DeviceCount(ctx)
 	}
@@ -166,6 +176,10 @@ func (r *Reporter) Send(ctx context.Context) error {
 	}
 	var reply struct {
 		Entitlement *license.Signed `json:"entitlement"`
+		Remote      *struct {
+			URL   string `json:"url"`
+			Token string `json:"token"`
+		} `json:"remote"`
 	}
 	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&reply); err != nil {
 		return fmt.Errorf("control plane reply: %w", err)
@@ -177,6 +191,9 @@ func (r *Reporter) Send(ctx context.Context) error {
 		}
 	}
 	r.lic.Persist(ctx)
+	if reply.Remote != nil && r.OnRemote != nil {
+		r.OnRemote(reply.Remote.URL, reply.Remote.Token)
+	}
 
 	ids := make([]int64, len(hb.Events))
 	for i, e := range hb.Events {

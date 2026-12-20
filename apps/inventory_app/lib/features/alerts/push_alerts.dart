@@ -33,7 +33,7 @@ bool get pushSupported =>
     FirebaseConfig.configured;
 
 /// Whether this phone is registered for push alerts with the shop. While it
-/// is, low-stock alerts reach it through Firebase when the app isn't open.
+/// is, alerts reach it through Firebase when the app isn't open.
 final pushActiveProvider = NotifierProvider<PushActive, bool>(PushActive.new);
 
 class PushActive extends Notifier<bool> {
@@ -53,13 +53,48 @@ const stockAlertsChannel = AndroidNotificationChannel(
   importance: Importance.high,
 );
 
+/// Whether this phone gets sales alerts (Pro), as the shop last said: on for
+/// the owner, off for managers, until changed in the settings menu.
+final salesAlertsProvider = NotifierProvider<SalesAlerts, bool>(SalesAlerts.new);
+
+class SalesAlerts extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  // ignore: use_setters_to_change_properties
+  void set(bool on) => state = on;
+}
+
+/// This phone's Firebase token while it's registered, for changing its choice.
+String? _registeredToken;
+
+/// Turns this phone's sales alerts on or off with the shop.
+Future<void> setSalesAlerts(ProviderContainer c, bool on) async {
+  final token = _registeredToken;
+  if (token == null) return;
+  final now = await c.read(pushApiProvider).register(token, platform: defaultTargetPlatform.name, sales: on);
+  c.read(salesAlertsProvider.notifier).set(now);
+}
+
+/// The Android channel sales alerts use, separate from stock alerts so a
+/// phone can silence one and not the other.
+const salesAlertsChannel = AndroidNotificationChannel(
+  'sales_alerts',
+  'Sales alerts',
+  description: 'Each sale, and the day\'s total so far',
+);
+
+/// The notification id of the day's sales alert, which each sale updates.
+const salesNotificationId = 7000;
+
 /// The notification id for a product, the same one the in-app stock watcher
 /// uses, so the two never show the same alert twice.
 int stockNotificationId(String productId) => productId.hashCode & 0x7fffffff;
 
-/// Registers this phone for low-stock alerts while an owner, admin or
-/// manager is signed in and the plan includes phone alerts (Pro), and
-/// unregisters it on sign-out. Tapping an alert opens the product.
+/// Registers this phone for alerts while an owner, admin or manager is
+/// signed in and the plan includes phone alerts (Pro), and unregisters it on
+/// sign-out. Tapping a stock alert opens the product; a sales alert, the
+/// dashboard.
 class PushAlerts extends ConsumerStatefulWidget {
   const PushAlerts({super.key, required this.child});
 
@@ -98,15 +133,18 @@ class _PushAlertsState extends ConsumerState<PushAlerts> {
 
   Future<void> _start() async {
     await Firebase.initializeApp(options: FirebaseConfig.options);
-    await FlutterLocalNotificationsPlugin()
-        .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
-        ?.createNotificationChannel(stockAlertsChannel);
+    final android = FlutterLocalNotificationsPlugin()
+        .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+    await android?.createNotificationChannel(stockAlertsChannel);
+    await android?.createNotificationChannel(salesAlertsChannel);
     final messaging = FirebaseMessaging.instance;
     _subs
-      ..add(messaging.onTokenRefresh.listen((t) {
-        _token = t;
-        _sync();
-      }))
+      ..add(
+        messaging.onTokenRefresh.listen((t) {
+          _token = t;
+          _sync();
+        }),
+      )
       // In the app, show it like the app's own alerts (same id: no doubles).
       ..add(FirebaseMessaging.onMessage.listen(_showInApp))
       ..add(FirebaseMessaging.onMessageOpenedApp.listen(_open));
@@ -116,9 +154,11 @@ class _PushAlertsState extends ConsumerState<PushAlerts> {
 
   Future<void> _sync() async {
     final user = ref.read(authControllerProvider).value?.user;
-    final wanted = user != null &&
+    final license = ref.read(licenseInfoProvider);
+    final wanted =
+        user != null &&
         user.role.canViewDashboard &&
-        ref.read(licenseInfoProvider).has(Feature.lowStockPush);
+        (license.has(Feature.lowStockPush) || license.has(Feature.salesPush));
     if (!wanted) {
       if (user != null) await _unregister(); // e.g. the plan went down to Basic
       return;
@@ -131,9 +171,13 @@ class _PushAlertsState extends ConsumerState<PushAlerts> {
       if (token == null) return;
       final key = '${ref.read(serverAddressProvider)}|${user.id}|$token';
       if (key == _registeredFor) return;
-      await ref.read(pushApiProvider).register(token, platform: defaultTargetPlatform.name);
+      final sales = await ref.read(pushApiProvider).register(token, platform: defaultTargetPlatform.name);
       _registeredFor = key;
-      if (mounted) ref.read(pushActiveProvider.notifier).set(true);
+      _registeredToken = token;
+      if (mounted) {
+        ref.read(pushActiveProvider.notifier).set(true);
+        ref.read(salesAlertsProvider.notifier).set(sales);
+      }
     } catch (e) {
       // No alerts this time (offline, or Google Play services missing); the
       // in-app watcher still works. Tried again on the next change.
@@ -144,6 +188,7 @@ class _PushAlertsState extends ConsumerState<PushAlerts> {
   Future<void> _unregister() async {
     final token = _token;
     _registeredFor = null;
+    _registeredToken = null;
     if (mounted) ref.read(pushActiveProvider.notifier).set(false);
     if (token != null) await ref.read(pushApiProvider).unregister(token);
   }
@@ -152,14 +197,21 @@ class _PushAlertsState extends ConsumerState<PushAlerts> {
     final n = m.notification;
     if (n == null) return;
     final product = m.data['product_id'] as String?;
-    ref
-        .read(systemNotifierProvider)
-        .show(product == null ? m.hashCode & 0x7fffffff : stockNotificationId(product), n.title ?? '', n.body ?? '');
+    final id = m.data['type'] == 'sale.created'
+        ? salesNotificationId
+        : product == null
+        ? m.hashCode & 0x7fffffff
+        : stockNotificationId(product);
+    ref.read(systemNotifierProvider).show(id, n.title ?? '', n.body ?? '');
   }
 
   void _open(RemoteMessage m) {
     final product = m.data['product_id'] as String?;
-    if (product != null) ref.read(routerProvider).go('/products/$product');
+    if (m.data['type'] == 'sale.created') {
+      ref.read(routerProvider).go('/dashboard');
+    } else if (product != null) {
+      ref.read(routerProvider).go('/products/$product');
+    }
   }
 
   @override

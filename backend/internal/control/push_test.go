@@ -99,6 +99,15 @@ func TestFCMSignsInOnceAndReportsDeadTokens(t *testing.T) {
 	if got[0]["notification"].(map[string]any)["title"] != "Milk is running low" {
 		t.Fatalf("notification %v", got[0]["notification"])
 	}
+	if ch := android["notification"].(map[string]any)["channel_id"]; ch != "stock_alerts" {
+		t.Fatalf("an alert without a kind (an older shop) went to channel %v", ch)
+	}
+	if _, err := f.Push(context.Background(), PushMessage{Tokens: []string{"phone-a"}, Title: "Sale 450.00", Kind: "sales"}); err != nil {
+		t.Fatal(err)
+	}
+	if ch := got[len(got)-1]["android"].(map[string]any)["notification"].(map[string]any)["channel_id"]; ch != "sales_alerts" {
+		t.Fatalf("a sales alert went to channel %v", ch)
+	}
 
 	if _, err := NewFCM([]byte(`{"type":"authorized_user"}`)); err == nil {
 		t.Fatal("a non-service-account key was accepted")
@@ -143,9 +152,13 @@ func TestPushEndpointChecksTheShopAndItsPlan(t *testing.T) {
 		t.Cleanup(srv.Close)
 		return srv
 	}
-	post := func(srv *httptest.Server, bearer string) (int, PushResult) {
+	post := func(srv *httptest.Server, bearer string, kind ...string) (int, PushResult) {
 		t.Helper()
-		body, _ := json.Marshal(PushMessage{Tokens: []string{"phone-a"}, Title: "Sugar is out of stock", Body: "None left."})
+		m := PushMessage{Tokens: []string{"phone-a"}, Title: "Sugar is out of stock", Body: "None left."}
+		if len(kind) > 0 {
+			m.Kind = kind[0]
+		}
+		body, _ := json.Marshal(m)
 		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/control/v1/ingest/push", bytes.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+bearer)
 		res, err := http.DefaultClient.Do(req)
@@ -172,9 +185,29 @@ func TestPushEndpointChecksTheShopAndItsPlan(t *testing.T) {
 	if code, _ := post(on, token); code != http.StatusForbidden {
 		t.Fatalf("basic plan: %d, want 403", code)
 	}
+	if code, _ := post(on, token, "sales"); code != http.StatusForbidden {
+		t.Fatalf("sales alert on basic: %d, want 403", code)
+	}
 	setPlan(license.PlanPro)
 	if code, res := post(on, token); code != http.StatusOK || res.Sent != 1 || len(pusher.got) != 1 {
 		t.Fatalf("pro: %d %+v", code, res)
+	}
+	if code, _ := post(on, token, "sales"); code != http.StatusOK || pusher.got[1].Kind != "sales" {
+		t.Fatalf("sales alert on pro: %d", code)
+	}
+	if code, _ := post(on, token, "weather"); code != http.StatusBadRequest {
+		t.Fatalf("unknown kind: %d, want 400", code)
+	}
+	// The developer can switch sales alerts off for one Pro shop.
+	if err := s.SetSubscription(ctx, id, Subscription{Plan: license.PlanPro,
+		Overrides: map[license.Feature]bool{license.FeatureSalesPush: false}, GraceDays: 7}); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := post(on, token, "sales"); code != http.StatusForbidden {
+		t.Fatalf("sales alerts switched off: %d, want 403", code)
+	}
+	if code, _ := post(on, token); code != http.StatusOK {
+		t.Fatalf("low stock with sales switched off: %d", code)
 	}
 	// Without Firebase set up, shops are told so and nothing is sent.
 	if code, res := post(serve(), token); code != http.StatusOK || res.Configured {
