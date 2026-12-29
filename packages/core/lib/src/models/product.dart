@@ -21,6 +21,7 @@ class Product {
     required this.updatedAt,
     this.reorderLevel = 0,
     this.stockQty = 0,
+    this.unit = 'pcs',
   });
 
   factory Product.fromJson(Map<String, dynamic> json) => _$ProductFromJson(json);
@@ -46,6 +47,11 @@ class Product {
   /// On hand, summed across locations.
   @JsonKey(defaultValue: 0)
   final double stockQty;
+
+  /// What it's sold and counted in: one of [unitCodes]. Anything but
+  /// pieces takes decimals (2.5 m).
+  @JsonKey(defaultValue: 'pcs')
+  final String unit;
 
   StockStatus get stockStatus => stockStatusOf(stockQty, reorderLevel);
 
@@ -75,6 +81,7 @@ class ProductDraft {
     this.trackStock = true,
     this.reorderLevel = 0,
     this.barcodes = const [],
+    this.unit = 'pcs',
   });
 
   final String sku;
@@ -87,6 +94,7 @@ class ProductDraft {
   final bool trackStock;
   final double reorderLevel;
   final List<String> barcodes;
+  final String unit;
 
   Map<String, dynamic> toJson() => _$ProductDraftToJson(this);
 }

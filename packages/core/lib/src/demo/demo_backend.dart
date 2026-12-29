@@ -33,6 +33,13 @@ class DemoBackend implements HttpClientAdapter {
     }
     _seedSalesHistory();
     _datePerishables();
+    // Hardware sold by a measure, added after the sales history so it
+    // doesn't change it.
+    for (final p in _measured) {
+      final product = _create(p);
+      final opening = (p['opening'] as num).toDouble();
+      if (opening > 0) _move(product['id'] as String, 'receive', opening, 'Opening stock', 'owner');
+    }
     _pendingLow.clear();
   }
 
@@ -669,6 +676,7 @@ class DemoBackend implements HttpClientAdapter {
       'track_stock': body['track_stock'] ?? true,
       'active': body['active'] ?? true,
       'reorder_level': (body['reorder_level'] as num?)?.toDouble() ?? 0.0,
+      'unit': body['unit'] ?? 'pcs',
       'stock_qty': 0.0,
       'barcodes': codes,
       'created_at': now,
@@ -973,6 +981,7 @@ class DemoBackend implements HttpClientAdapter {
     'product_id': p['id'],
     'name': p['name'],
     'qty': qty,
+    'unit': p['unit'] ?? 'pcs',
     'unit_price_cents': p['price_cents'],
     'unit_cost_cents': p['cost_cents'],
     'tax_rate_bp': p['tax_rate_bp'],
@@ -1923,7 +1932,9 @@ Map<String, dynamic> _p(
   int tax = 1600,
   double opening = 0,
   double reorder = 0,
+  String unit = 'pcs',
 }) => {
+  'unit': unit,
   'sku': sku,
   'name': name,
   'price_cents': price,
@@ -1933,6 +1944,14 @@ Map<String, dynamic> _p(
   'opening': opening,
   'reorder_level': reorder,
 };
+
+/// Hardware sold by the metre, kilogram and litre, for showing units.
+final _measured = [
+  _p('CAB-CU-2.5', 'Copper cable 2.5mm', 8500, 6000, ['2000000002507'], opening: 100, reorder: 20, unit: 'm'),
+  _p('PIPE-PVC-20', 'PVC pipe 20mm', 12000, 8500, ['2000000002002'], opening: 60, reorder: 12, unit: 'm'),
+  _p('NAIL-3IN', 'Wire nails 3 inch', 25000, 19000, ['2000000003000'], opening: 25, reorder: 5, unit: 'kg'),
+  _p('PAINT-WHT', 'White emulsion paint', 45000, 36000, ['2000000004007'], opening: 40, reorder: 8, unit: 'l'),
+];
 
 final _seed = [
   _p('MILK-500', 'Fresh Milk 500ml', 6500, 5200, ['6161100110012'], tax: 0, opening: 36, reorder: 12),

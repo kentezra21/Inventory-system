@@ -44,6 +44,7 @@ export 'src/printing/pdf_receipt.dart';
 export 'src/printing/receipt_preview.dart';
 export 'src/printing/receipt_layout.dart';
 export 'src/quantity.dart';
+export 'src/units.dart';
 export 'src/reports/period_export.dart';
 export 'src/telemetry/telemetry.dart';
 export 'src/ui/app_theme.dart';

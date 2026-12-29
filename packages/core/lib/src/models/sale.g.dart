@@ -31,12 +31,14 @@ SaleItem _$SaleItemFromJson(Map<String, dynamic> json) => SaleItem(
   unitPriceCents: (json['unit_price_cents'] as num).toInt(),
   taxRateBp: (json['tax_rate_bp'] as num).toInt(),
   lineTotalCents: (json['line_total_cents'] as num).toInt(),
+  unit: json['unit'] as String? ?? 'pcs',
 );
 
 Map<String, dynamic> _$SaleItemToJson(SaleItem instance) => <String, dynamic>{
   'product_id': instance.productId,
   'name': instance.name,
   'qty': instance.qty,
+  'unit': instance.unit,
   'unit_price_cents': instance.unitPriceCents,
   'tax_rate_bp': instance.taxRateBp,
   'line_total_cents': instance.lineTotalCents,

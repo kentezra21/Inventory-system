@@ -57,7 +57,7 @@ void main() {
     test('seeded levels include low and out-of-stock products', () async {
       await signIn('clerk@shop.com');
       final all = await inventory.levels();
-      expect(all.summary.tracked, 12);
+      expect(all.summary.tracked, 16, reason: '12 shop items and 4 hardware items sold by a measure');
       expect(all.summary.out, 1);
       expect(all.summary.low, greaterThanOrEqualTo(2));
       final low = await inventory.levels(filter: StockFilter.low);

@@ -152,8 +152,71 @@ void main() {
 
     await scan('0000000000000');
     expect(find.text('New barcode'), findsOneWidget);
-    expect(find.text('Create product'), findsOneWidget);
+    expect(find.text('Add as a new product'), findsOneWidget);
     expect(find.text('RECENT SCANS'), findsOneWidget);
+  });
+
+  testWidgets('stock taking without a scanner: type part of a name', (tester) async {
+    final c = await pumpApp(tester, const Size(1440, 900));
+    await signIn(tester, c, 'manager@shop.com');
+    await visit(tester, c, '/scan');
+    Future<void> type(String text) async {
+      await tester.enterText(find.byType(TextField).first, text);
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pumpAndSettle();
+    }
+
+    // The first letters, as one word: read as a barcode first, then searched.
+    await type('mil');
+    expect(find.text('1 product matches “mil”'), findsOneWidget);
+    await tester.tap(find.text('Fresh Milk 500ml'));
+    await tester.pumpAndSettle();
+    expect(find.text('Update stock'), findsOneWidget, reason: 'picked: its card, to count it');
+
+    // Words with spaces are searched too.
+    await type('fresh milk');
+    expect(find.text('1 product matches “fresh milk”'), findsOneWidget);
+    expect(find.textContaining('Not here? Add “fresh milk”'), findsOneWidget);
+  });
+
+  testWidgets('stock taking: add a new product with a made barcode and its count', (tester) async {
+    final c = await pumpApp(tester, const Size(1440, 1000));
+    await signIn(tester, c, 'manager@shop.com');
+    await visit(tester, c, '/scan');
+    await tester.enterText(find.byType(TextField).first, 'Galvanised bolt M8 x 50');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await tester.pumpAndSettle();
+    expect(find.text('Nothing matches'), findsOneWidget);
+
+    await tester.tap(find.text('Add as a new product'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(TextField, 'Galvanised bolt M8 x 50'), findsOneWidget, reason: 'the typed name');
+    await tester.enterText(find.widgetWithText(TextField, 'Selling price'), '85');
+    await tester.tap(find.text('Make one'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'On the shelf now'), '25');
+    await tester.tap(find.widgetWithText(FilledButton, 'Add product'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+    await tester.pumpAndSettle();
+    // Counting needs stock capture on: if it's off, the manager turns it on there.
+    if (find.widgetWithText(FilledButton, 'Turn on').evaluate().isNotEmpty) {
+      await tester.tap(find.widgetWithText(FilledButton, 'Turn on'));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pumpAndSettle();
+    }
+
+    expect(find.text('Galvanised bolt M8 x 50'), findsOneWidget);
+    expect(find.text('Print label'), findsWidgets, reason: 'a made barcode needs a label');
+    final found = await tester.runAsync(() => c.read(productsApiProvider).list(query: 'Galvanised bolt'));
+    final bolt = found!.single;
+    expect(bolt.stockQty, 25);
+    expect(bolt.priceCents, 8500);
+    expect(bolt.unit, 'pcs', reason: 'bolts are sold by the piece');
+    expect(bolt.barcodes.single, startsWith('20'));
+    expect(bolt.sku, startsWith('GAL-BOL-M8-'));
   });
 
   testWidgets('receiving a delivery by scanning', (tester) async {

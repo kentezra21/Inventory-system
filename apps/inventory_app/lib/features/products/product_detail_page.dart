@@ -121,7 +121,7 @@ class _Body extends ConsumerWidget {
             ),
             StatCard(
               label: 'On hand',
-              value: product.trackStock ? formatQty(product.stockQty) : '—',
+              value: product.trackStock ? formatQtyIn(product.stockQty, product.unit) : '—',
               icon: Icons.inventory_outlined,
               caption: !product.trackStock
                   ? 'Stock isn’t tracked'
@@ -246,7 +246,10 @@ class _BarcodesCardState extends ConsumerState<_BarcodesCard> {
       }
       return;
     }
-    await _run((api) => api.addBarcode(widget.product.id, code), 'Made barcode $code: print labels to stick on the items');
+    await _run(
+      (api) => api.addBarcode(widget.product.id, code),
+      'Made barcode $code: print labels to stick on the items',
+    );
   }
 
   @override

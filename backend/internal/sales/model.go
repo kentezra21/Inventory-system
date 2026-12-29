@@ -68,6 +68,7 @@ type Item struct {
 	ProductID      uuid.UUID `json:"product_id"`
 	Name           string    `json:"name"`
 	Qty            float64   `json:"qty"`
+	Unit           string    `json:"unit"` // the product's, when it was sold: pcs, m, kg…
 	UnitPriceCents int64     `json:"unit_price_cents"`
 	TaxRateBP      int       `json:"tax_rate_bp"`
 	LineTotalCents int64     `json:"line_total_cents"` // before the sale discount

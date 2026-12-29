@@ -27,7 +27,7 @@ The full contract is [`backend/api/openapi.yaml`](../../backend/api/openapi.yaml
 | `GET /api/v1/products?q=&limit=&offset=` | any | List/search (name contains, exact SKU, exact barcode) |
 | `GET /api/v1/products/by-barcode/{code}` | any | **Resolve a scan** (404 if unknown) |
 | `GET /api/v1/products/{id}` | any | Get one |
-| `POST /api/v1/products` | owner, admin, manager, stock_clerk | Create, with optional `barcodes` |
+| `POST /api/v1/products` | owner, admin, manager, stock_clerk | Create, with optional `barcodes` and `unit` (`pcs` default; `m`, `cm`, `mm`, `kg`, `g`, `l`, `ml`) |
 | `PATCH /api/v1/products/{id}` | owner, admin, manager, stock_clerk | Partial update |
 | `POST /api/v1/products/{id}/barcodes` | owner, admin, manager, stock_clerk | Assign a barcode (409 if it belongs to another product) |
 | `DELETE /api/v1/products/{id}/barcodes/{code}` | owner, admin, manager, stock_clerk | Remove a barcode |

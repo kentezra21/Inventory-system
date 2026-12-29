@@ -22,7 +22,10 @@ type Product struct {
 	TaxRateBP   int        `json:"tax_rate_bp"`
 	TrackStock  bool       `json:"track_stock"`
 	Active      bool       `json:"active"`
-	Barcodes    []string   `json:"barcodes"`
+	// Unit is what it's sold and counted in: one of Units. Quantities in
+	// any unit but pcs may have decimals (2.5 m).
+	Unit     string   `json:"unit"`
+	Barcodes []string `json:"barcodes"`
 	// ReorderLevel is the on-hand quantity at or below which stock is low (0 = no threshold).
 	ReorderLevel float64 `json:"reorder_level"`
 	// StockQty is the on-hand quantity summed across locations.
@@ -42,6 +45,25 @@ type CreateInput struct {
 	TrackStock   *bool      `json:"track_stock"`
 	ReorderLevel float64    `json:"reorder_level"`
 	Barcodes     []string   `json:"barcodes"`
+	Unit         string     `json:"unit"` // empty: pcs
+}
+
+// Units are what products are sold and counted in: by the piece, or by
+// length, weight or volume.
+var Units = []string{"pcs", "m", "cm", "mm", "kg", "g", "l", "ml"}
+
+// normalizeUnit checks a unit, empty meaning pcs.
+func normalizeUnit(u string) (string, error) {
+	u = strings.ToLower(strings.TrimSpace(u))
+	if u == "" {
+		return "pcs", nil
+	}
+	for _, ok := range Units {
+		if u == ok {
+			return u, nil
+		}
+	}
+	return "", httpx.BadRequest("unit must be one of " + strings.Join(Units, ", "))
 }
 
 func (in *CreateInput) Normalize() error {
@@ -59,6 +81,11 @@ func (in *CreateInput) Normalize() error {
 	if err := validateReorderLevel(in.ReorderLevel); err != nil {
 		return err
 	}
+	unit, err := normalizeUnit(in.Unit)
+	if err != nil {
+		return err
+	}
+	in.Unit = unit
 	if in.TrackStock == nil {
 		t := true
 		in.TrackStock = &t
@@ -91,6 +118,7 @@ type UpdateInput struct {
 	TrackStock   *bool      `json:"track_stock"`
 	Active       *bool      `json:"active"`
 	ReorderLevel *float64   `json:"reorder_level"`
+	Unit         *string    `json:"unit"`
 }
 
 func (in *UpdateInput) Normalize() error {
@@ -118,6 +146,13 @@ func (in *UpdateInput) Normalize() error {
 		if err := validateReorderLevel(*in.ReorderLevel); err != nil {
 			return err
 		}
+	}
+	if in.Unit != nil {
+		unit, err := normalizeUnit(*in.Unit)
+		if err != nil {
+			return err
+		}
+		in.Unit = &unit
 	}
 	return validateMoney(price, cost, tax)
 }

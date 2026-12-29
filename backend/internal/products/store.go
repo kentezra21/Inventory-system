@@ -21,7 +21,7 @@ func NewStore(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
 
 const productColumns = `
        p.id, p.sku, p.name, p.description, p.category_id, p.price_cents, p.cost_cents,
-       p.tax_rate_bp, p.track_stock, p.active, p.created_at, p.updated_at,
+       p.tax_rate_bp, p.track_stock, p.active, p.created_at, p.updated_at, p.unit,
        COALESCE(array_agg(b.barcode ORDER BY b.barcode) FILTER (WHERE b.barcode IS NOT NULL), '{}'),
        p.reorder_level::float8,
        (SELECT COALESCE(sum(s.qty), 0) FROM stock_levels s WHERE s.product_id = p.id)::float8`
@@ -39,7 +39,7 @@ const groupProduct = ` GROUP BY p.id`
 func scanProduct(row pgx.Row, extra ...any) (Product, error) {
 	var p Product
 	err := row.Scan(append([]any{&p.ID, &p.SKU, &p.Name, &p.Description, &p.CategoryID, &p.PriceCents,
-		&p.CostCents, &p.TaxRateBP, &p.TrackStock, &p.Active, &p.CreatedAt, &p.UpdatedAt, &p.Barcodes,
+		&p.CostCents, &p.TaxRateBP, &p.TrackStock, &p.Active, &p.CreatedAt, &p.UpdatedAt, &p.Unit, &p.Barcodes,
 		&p.ReorderLevel, &p.StockQty}, extra...)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, httpx.NotFound("product not found")
@@ -94,10 +94,10 @@ func (s *Store) Create(ctx context.Context, in CreateInput) (Product, error) {
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx,
 			`INSERT INTO products (sku, name, description, category_id, price_cents, cost_cents, tax_rate_bp, track_stock,
-			                       reorder_level)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+			                       reorder_level, unit)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
 			in.SKU, in.Name, in.Description, in.CategoryID, in.PriceCents, in.CostCents, in.TaxRateBP, *in.TrackStock,
-			in.ReorderLevel,
+			in.ReorderLevel, in.Unit,
 		).Scan(&id)
 		if err != nil {
 			return mapWriteError(err)
@@ -128,10 +128,11 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, in UpdateInput) (Produ
 			tax_rate_bp = COALESCE($8, tax_rate_bp),
 			track_stock = COALESCE($9, track_stock),
 			active      = COALESCE($10, active),
-			reorder_level = COALESCE($11, reorder_level)
+			reorder_level = COALESCE($11, reorder_level),
+			unit        = COALESCE($12, unit)
 		 WHERE id = $1 AND deleted_at IS NULL`,
 		id, in.SKU, in.Name, in.Description, in.CategoryID, in.PriceCents, in.CostCents,
-		in.TaxRateBP, in.TrackStock, in.Active, in.ReorderLevel)
+		in.TaxRateBP, in.TrackStock, in.Active, in.ReorderLevel, in.Unit)
 	if err != nil {
 		return Product{}, mapWriteError(err)
 	}

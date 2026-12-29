@@ -63,3 +63,26 @@ func TestUpdateInputNormalize(t *testing.T) {
 		t.Fatal("negative price accepted")
 	}
 }
+
+func TestUnits(t *testing.T) {
+	in := CreateInput{SKU: "CAB-1", Name: "Copper cable", PriceCents: 8500}
+	if err := in.Normalize(); err != nil || in.Unit != "pcs" {
+		t.Fatalf("no unit: %q %v, want pcs", in.Unit, err)
+	}
+	in.Unit = " M "
+	if err := in.Normalize(); err != nil || in.Unit != "m" {
+		t.Fatalf("unit %q %v, want m", in.Unit, err)
+	}
+	in.Unit = "inch"
+	if err := in.Normalize(); err == nil {
+		t.Fatal("an unknown unit was accepted")
+	}
+	bad, cm := "yard", "CM"
+	if err := (&UpdateInput{Unit: &bad}).Normalize(); err == nil {
+		t.Fatal("an update to an unknown unit was accepted")
+	}
+	up := UpdateInput{Unit: &cm}
+	if err := up.Normalize(); err != nil || *up.Unit != "cm" {
+		t.Fatalf("update unit %q %v", *up.Unit, err)
+	}
+}

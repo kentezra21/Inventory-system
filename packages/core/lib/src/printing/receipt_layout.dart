@@ -1,6 +1,6 @@
 import '../models/sale.dart';
 import '../money.dart';
-import '../quantity.dart';
+import '../units.dart';
 import '../ui/receipt_view.dart' show formatDate, formatTime, vatBreakdown;
 
 /// The company information a shop prints at the top of its receipts, and
@@ -127,7 +127,7 @@ List<ReceiptLine> layoutReceipt(Sale sale, ReceiptHeader header, {int columns = 
     for (final l in wrapText(i.name, columns)) {
       out.add(ReceiptLine(l));
     }
-    pair('  ${formatQty(i.qty)} x ${formatCents(i.unitPriceCents)}', formatCents(i.lineTotalCents));
+    pair('  ${formatQtyIn(i.qty, i.unit)} x ${formatCents(i.unitPriceCents)}', formatCents(i.lineTotalCents));
   }
   divider();
 

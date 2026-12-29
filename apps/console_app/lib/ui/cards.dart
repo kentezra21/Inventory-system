@@ -50,7 +50,12 @@ class SectionCard extends StatelessWidget {
                     ],
                   ),
                 ),
-                ?action,
+                // Room for the title on a phone: pills in the action wrap
+                // onto a second line instead of running off the card.
+                if (action case final a?)
+                  Flexible(
+                    child: Align(alignment: Alignment.centerRight, child: a),
+                  ),
               ],
             ),
           ),

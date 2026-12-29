@@ -153,7 +153,7 @@ class _Overview extends StatelessWidget {
 
     final attention = [
       for (final p in out) (p, 'Out of stock', PillTone.danger),
-      for (final p in low) (p, '${formatQty(p.stockQty)} left', PillTone.warning),
+      for (final p in low) (p, '${formatQtyIn(p.stockQty, p.unit)} left', PillTone.warning),
       for (final p in noBarcode) (p, 'No barcode', PillTone.warning),
       for (final p in priced.where((p) => marginOf(p)! < 0.1)) (p, 'Margin ${percent(marginOf(p))}', PillTone.danger),
     ];
