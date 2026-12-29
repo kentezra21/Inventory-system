@@ -15,7 +15,7 @@ and by owners/managers for the sales dashboard.
 | `/stock` | everyone (updates: catalog roles) | On hand per product, filter All / Low / Out, quick update per row |
 | `/stock/receive` | catalog roles | Receive a delivery: scan items (each scan adds one), edit quantities, save as one batch |
 | `/stock/activity` | everyone | Everything recorded against stock (received, sold, damage & loss, counts), who recorded it and when |
-| `/scan` | everyone. This is the home screen for other roles. | Scan → product card with on-hand, or *Create product* for unknown barcodes |
+| `/scan` | everyone. This is the home screen for other roles. | Scan, or type a barcode, SKU or part of a name → product card with on-hand, a list of matches, or *Add as a new product* (catalog roles) with its count and an optional made barcode. See [units-and-stock-taking.md](../units-and-stock-taking.md) |
 
 ## Layout
 `AppShell` switches by width. At ≥ 900 px (PC, web, tablet) it shows a sidebar; on phones, a top bar and a bottom `NavigationBar`.

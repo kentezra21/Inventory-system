@@ -4,6 +4,7 @@ import '../models/product.dart';
 import '../models/sale.dart';
 import '../money.dart';
 import '../quantity.dart';
+import '../units.dart';
 import 'widgets.dart';
 
 /// Prints a receipt. Completes with null once it printed, or with a message
@@ -345,7 +346,7 @@ class ReceiptView extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(i.name, style: theme.textTheme.bodyMedium),
-                      Text('${formatQty(i.qty)} × ${formatCents(i.unitPriceCents)}', style: muted),
+                      Text('${formatQtyIn(i.qty, i.unit)} × ${formatCents(i.unitPriceCents)}', style: muted),
                     ],
                   ),
                 ),

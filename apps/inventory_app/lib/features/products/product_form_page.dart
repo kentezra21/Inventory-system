@@ -34,6 +34,7 @@ class _ProductFormPageState extends ConsumerState<ProductFormPage> {
   late final _reorder = TextEditingController(text: _p == null ? '0' : formatQty(_p.reorderLevel));
   final _opening = TextEditingController(text: '0');
   late bool _trackStock = _p?.trackStock ?? true;
+  late String _unit = _p?.unit ?? 'pcs';
   late bool _active = _p?.active ?? true;
   bool _busy = false;
   bool _generating = false;
@@ -100,6 +101,7 @@ class _ProductFormPageState extends ConsumerState<ProductFormPage> {
           if (_trackStock != p.trackStock) 'track_stock': _trackStock,
           if (_active != p.active) 'active': _active,
           if (reorder != null && reorder != p.reorderLevel) 'reorder_level': reorder,
+          if (_unit != p.unit) 'unit': _unit,
         };
         saved = changes.isEmpty ? p : await api.update(p.id, changes);
       } else {
@@ -115,6 +117,7 @@ class _ProductFormPageState extends ConsumerState<ProductFormPage> {
             trackStock: _trackStock,
             reorderLevel: reorder ?? 0,
             barcodes: [?barcode],
+            unit: _unit,
           ),
         );
         if (opening > 0) {
@@ -188,10 +191,7 @@ class _ProductFormPageState extends ConsumerState<ProductFormPage> {
     final cost = parseCents(_cost.text) ?? 0;
     final margin = (price == null || price == 0) ? null : (price - cost) / price;
 
-    final cancel = OutlinedButton(
-      onPressed: _busy ? null : () => _leave(null),
-      child: const Text('Cancel'),
-    );
+    final cancel = OutlinedButton(onPressed: _busy ? null : () => _leave(null), child: const Text('Cancel'));
     final save = FilledButton(
       onPressed: _busy ? null : _save,
       child: _busy
@@ -242,10 +242,7 @@ class _ProductFormPageState extends ConsumerState<ProductFormPage> {
         child: PageBody(
           maxWidth: 720,
           children: [
-            if (!_editing) ...[
-              const _Intro(),
-              gap,
-            ],
+            if (!_editing) ...[const _Intro(), gap],
             _Section(
               title: 'Basics',
               subtitle: 'How the product appears in the catalog and on receipts.',
@@ -278,11 +275,25 @@ class _ProductFormPageState extends ConsumerState<ProductFormPage> {
               title: 'Pricing',
               subtitle: 'Amounts in your local currency.',
               children: [
+                DropdownButtonFormField<String>(
+                  initialValue: _unit,
+                  decoration: const InputDecoration(
+                    labelText: 'Sold by',
+                    helperText: 'Pieces, or a measure for cable, pipe, nails by weight, paint… Measures take decimals.',
+                    helperMaxLines: 2,
+                  ),
+                  items: [for (final u in unitCodes) DropdownMenuItem(value: u, child: Text(unitLabel(u)))],
+                  onChanged: _busy ? null : (u) => setState(() => _unit = u ?? 'pcs'),
+                ),
+                gap,
                 pair(
                   TextFormField(
                     controller: _price,
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(labelText: 'Selling price', hintText: '0.00'),
+                    decoration: InputDecoration(
+                      labelText: isMeasured(_unit) ? 'Selling price ${perUnit(_unit)}' : 'Selling price',
+                      hintText: '0.00',
+                    ),
                     validator: (v) => _money(v, required: true),
                   ),
                   TextFormField(
@@ -359,8 +370,9 @@ class _ProductFormPageState extends ConsumerState<ProductFormPage> {
                   TextFormField(
                     controller: _reorder,
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       labelText: 'Reorder level',
+                      suffixText: isMeasured(_unit) ? unitShort(_unit) : null,
                       helperText: 'Flag as low stock at or below this quantity. 0 turns the alert off.',
                     ),
                     validator: (v) {
@@ -373,9 +385,10 @@ class _ProductFormPageState extends ConsumerState<ProductFormPage> {
                     TextFormField(
                       controller: _opening,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
                         labelText: 'Opening stock',
-                        prefixIcon: Icon(Icons.inventory_2_outlined, size: 20),
+                        suffixText: isMeasured(_unit) ? unitShort(_unit) : null,
+                        prefixIcon: const Icon(Icons.inventory_2_outlined, size: 20),
                         helperText: 'How many you have right now. Saved as received stock. Leave 0 if none.',
                         helperMaxLines: 2,
                       ),

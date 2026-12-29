@@ -357,7 +357,7 @@ class _LineRow extends ConsumerWidget {
               children: [
                 Text(p.name, style: theme.textTheme.titleSmall, maxLines: 1, overflow: TextOverflow.ellipsis),
                 Text(
-                  '${formatQty(p.stockQty)} on hand'
+                  '${formatQtyIn(p.stockQty, p.unit)} on hand'
                   '${line.expiry == null ? '' : ' · expires ${line.expiry!.day}/${line.expiry!.month}/${line.expiry!.year}'}',
                   style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                 ),

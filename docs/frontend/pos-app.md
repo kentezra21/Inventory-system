@@ -12,7 +12,9 @@
 - **Works offline** ([offline.md](offline.md)). Scans, search and the grid read the till's local copy of the catalog.
   Each sale is saved on the till first, then uploaded. With no connection it waits in an outbox and uploads later. The
   top bar shows *Online*, *Offline · N to send* or refused sales; tap it for details and *Sync now*.
-- **Cart:** quantity steppers; each line shows what will be left after the sale.
+- **Cart:** quantity steppers; each line shows what will be left after the sale. Products sold by a measure (m, kg, L…)
+  ask *How much?* when added, and their line shows the amount ("2.35 m"), tap to change it. See
+  [units-and-stock-taking.md](../units-and-stock-taking.md).
 - **Checkout:** discount as a percentage or an amount, payment by cash (cash received, quick amounts, change due), card or
   mobile money (optional reference). Each sale gets a `client_sale_id` when checkout opens, so uploading it again can
   never record it twice.

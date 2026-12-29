@@ -5,6 +5,7 @@
 - [Plans, billing and licensing](plans.md): Basic and Pro, feature switches, due dates and locks, scanning devices
 - [Pro features, stock capture and VAT](pro-features.md): insights, expiry, receipt archive, capture mode, VAT on receipts
 - [Credit sales, company information, reports and worker hours](credit-reports-hours.md): selling on credit, weekly and monthly reports to download, clocking in and out (Pro)
+- [Units of measure and stock taking without a scanner](units-and-stock-taking.md): selling by the metre, kilo or litre; finding products by name and adding new ones while counting
 - [Receipt printing](receipt-printing.md): receipt details, thermal printers (network, USB, Bluetooth), the print dialog, reprints
 - [Employees, managers and staff accounts](staff.md): join codes for employees and managers, Inventory access for stock taking, disabling accounts
 - [Owners with several shops](multi-shop.md): businesses in the console, the shop switcher in the apps

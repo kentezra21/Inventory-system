@@ -24,6 +24,7 @@ Product _$ProductFromJson(Map<String, dynamic> json) => Product(
   updatedAt: DateTime.parse(json['updated_at'] as String),
   reorderLevel: (json['reorder_level'] as num?)?.toDouble() ?? 0,
   stockQty: (json['stock_qty'] as num?)?.toDouble() ?? 0,
+  unit: json['unit'] as String? ?? 'pcs',
 );
 
 Map<String, dynamic> _$ProductToJson(Product instance) => <String, dynamic>{
@@ -42,6 +43,7 @@ Map<String, dynamic> _$ProductToJson(Product instance) => <String, dynamic>{
   'updated_at': instance.updatedAt.toIso8601String(),
   'reorder_level': instance.reorderLevel,
   'stock_qty': instance.stockQty,
+  'unit': instance.unit,
 };
 
 Map<String, dynamic> _$ProductDraftToJson(ProductDraft instance) =>
@@ -56,4 +58,5 @@ Map<String, dynamic> _$ProductDraftToJson(ProductDraft instance) =>
       'track_stock': instance.trackStock,
       'reorder_level': instance.reorderLevel,
       'barcodes': instance.barcodes,
+      'unit': instance.unit,
     };

@@ -116,7 +116,7 @@ class StockBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (!product.trackStock) return const SizedBox.shrink();
-    final qty = formatQty(product.stockQty);
+    final qty = formatQtyIn(product.stockQty, product.unit);
     return switch (product.stockStatus) {
       StockStatus.out => const StatusPill('Out', tone: PillTone.danger),
       StockStatus.low => StatusPill('$qty left', tone: PillTone.warning),
@@ -163,7 +163,11 @@ class _ProductTile extends StatelessWidget {
               Text(product.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: theme.textTheme.titleSmall),
               const SizedBox(height: 2),
               Text(
-                formatCents(product.priceCents),
+                isMeasured(product.unit)
+                    ? '${formatCents(product.priceCents)} ${perUnit(product.unit)}'
+                    : formatCents(product.priceCents),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.bodyMedium?.copyWith(
                   color: theme.colorScheme.primary,
                   fontWeight: FontWeight.w600,

@@ -10,6 +10,7 @@ import '../../printing/print_job.dart';
 import '../../printing/receipt_printer.dart';
 import '../sync/sync_indicator.dart';
 import '../today/today_page.dart';
+import 'amount_dialog.dart';
 import 'cart.dart';
 import 'catalog.dart';
 import 'checkout_dialog.dart';
@@ -84,8 +85,15 @@ class _SalePageState extends ConsumerState<SalePage> {
     }
   }
 
-  void _add(Product product) {
-    ref.read(cartProvider.notifier).add(product);
+  /// One piece; for a product sold by a measure, asks how much first.
+  Future<void> _add(Product product) async {
+    var qty = 1.0;
+    if (isMeasured(product.unit)) {
+      final amount = await showAmountDialog(context, product);
+      if (amount == null || !mounted) return;
+      qty = amount;
+    }
+    ref.read(cartProvider.notifier).add(product, qty: qty);
     setState(() => _lastAddedId = product.id);
   }
 
@@ -474,20 +482,30 @@ class _CartLineTile extends ConsumerWidget {
                 ),
                 Text(
                   line.product.trackStock
-                      ? '${formatCents(line.product.priceCents)} each · '
-                            '${formatQty(line.product.stockQty - line.qty)} left after sale'
-                      : '${formatCents(line.product.priceCents)} each',
+                      ? '${formatCents(line.product.priceCents)} ${perUnit(line.product.unit)} · '
+                            '${formatQtyIn(line.product.stockQty - line.qty, line.product.unit)} left after sale'
+                      : '${formatCents(line.product.priceCents)} ${perUnit(line.product.unit)}',
                   style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant, fontFeatures: tabular),
                 ),
               ],
             ),
           ),
           const SizedBox(width: 8),
-          _QtyStepper(
-            qty: line.qty,
-            onMinus: () => cart.setQty(id, line.qty - 1),
-            onPlus: () => cart.setQty(id, line.qty + 1),
-          ),
+          if (isMeasured(line.product.unit))
+            _AmountButton(
+              line: line,
+              onChange: () async {
+                final amount = await showAmountDialog(context, line.product, current: line.qty);
+                if (amount != null) cart.setQty(id, amount);
+              },
+              onRemove: () => cart.setQty(id, 0),
+            )
+          else
+            _QtyStepper(
+              qty: line.qty,
+              onMinus: () => cart.setQty(id, line.qty - 1),
+              onPlus: () => cart.setQty(id, line.qty + 1),
+            ),
           SizedBox(
             width: 76,
             child: Text(
@@ -502,10 +520,57 @@ class _CartLineTile extends ConsumerWidget {
   }
 }
 
+/// A measured line's amount ("2.5 m"): tap to change it, or take it out.
+class _AmountButton extends StatelessWidget {
+  const _AmountButton({required this.line, required this.onChange, required this.onRemove});
+
+  final CartLine line;
+  final VoidCallback onChange;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      decoration: BoxDecoration(
+        border: Border.all(color: theme.colorScheme.outlineVariant),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            tooltip: 'Remove',
+            onPressed: onRemove,
+            icon: const Icon(Icons.delete_outline, size: 16),
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+            padding: EdgeInsets.zero,
+          ),
+          Tooltip(
+            message: 'Change the amount',
+            child: InkWell(
+              onTap: onChange,
+              borderRadius: BorderRadius.circular(6),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                child: Text(
+                  formatQtyIn(line.qty, line.product.unit),
+                  style: theme.textTheme.titleSmall?.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _QtyStepper extends StatelessWidget {
   const _QtyStepper({required this.qty, required this.onMinus, required this.onPlus});
 
-  final int qty;
+  final double qty;
   final VoidCallback onMinus;
   final VoidCallback onPlus;
 
@@ -528,11 +593,11 @@ class _QtyStepper extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          button(qty == 1 ? Icons.delete_outline : Icons.remove, qty == 1 ? 'Remove' : 'Remove one', onMinus),
+          button(qty <= 1 ? Icons.delete_outline : Icons.remove, qty <= 1 ? 'Remove' : 'Remove one', onMinus),
           SizedBox(
             width: 26,
             child: Text(
-              '$qty',
+              formatQty(qty),
               textAlign: TextAlign.center,
               style: theme.textTheme.titleSmall?.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
             ),

@@ -127,10 +127,8 @@ class _CheckoutDialogState extends ConsumerState<_CheckoutDialog> {
       createdAt: DateTime.now(),
       cashierId: user.id,
       customerPhone: _addCustomer || _credit ? _customerPhone.text.trim() : '',
-      customerName: (_addCustomer || _credit) && _customerPhone.text.trim().isNotEmpty
-          ? _customerName.text.trim()
-          : '',
-      items: [for (final l in widget.lines) SaleLineDraft.snapshot(l.product, l.qty.toDouble())],
+      customerName: (_addCustomer || _credit) && _customerPhone.text.trim().isNotEmpty ? _customerName.text.trim() : '',
+      items: [for (final l in widget.lines) SaleLineDraft.snapshot(l.product, l.qty)],
       payments: [
         if (_credit) ...[
           // Paid now in cash, and the rest owed.
@@ -181,13 +179,14 @@ class _CheckoutDialogState extends ConsumerState<_CheckoutDialog> {
     status: Sale.pendingStatus,
     needsReview: problem != null,
     createdAt: draft.createdAt!,
-    itemCount: widget.lines.fold(0, (sum, l) => sum + l.qty),
+    itemCount: widget.lines.fold(0.0, (sum, l) => sum + l.qty),
     items: [
       for (final l in widget.lines)
         SaleItem(
           productId: l.product.id,
           name: l.product.name,
-          qty: l.qty.toDouble(),
+          qty: l.qty,
+          unit: l.product.unit,
           unitPriceCents: l.product.priceCents,
           taxRateBp: l.product.taxRateBp,
           lineTotalCents: l.lineTotalCents,
@@ -416,10 +415,7 @@ class _CheckoutDialogState extends ConsumerState<_CheckoutDialog> {
                   controller: _deposit,
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   onChanged: (_) => setState(() {}),
-                  decoration: const InputDecoration(
-                    labelText: 'Paid now in cash (optional)',
-                    hintText: '0',
-                  ),
+                  decoration: const InputDecoration(labelText: 'Paid now in cash (optional)', hintText: '0'),
                 ),
                 const SizedBox(height: 8),
                 Container(

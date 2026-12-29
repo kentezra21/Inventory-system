@@ -44,6 +44,7 @@ class SaleItem {
     required this.unitPriceCents,
     required this.taxRateBp,
     required this.lineTotalCents,
+    this.unit = 'pcs',
   });
 
   factory SaleItem.fromJson(Map<String, dynamic> json) => _$SaleItemFromJson(json);
@@ -51,6 +52,10 @@ class SaleItem {
   final String productId;
   final String name;
   final double qty;
+
+  /// The product's unit when it was sold (pcs, m, kg…).
+  @JsonKey(defaultValue: 'pcs')
+  final String unit;
   final int unitPriceCents;
   final int taxRateBp;
 

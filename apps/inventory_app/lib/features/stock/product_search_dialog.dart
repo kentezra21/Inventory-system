@@ -3,9 +3,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../products/product_providers.dart';
+import 'quick_add_dialog.dart';
 
-/// Picks a stock-tracked product by name, SKU or barcode. Returns null if
-/// the dialog is dismissed.
+/// Picks a stock-tracked product by name, SKU or barcode, or (for those who
+/// manage products) adds a new one. Returns null if the dialog is dismissed.
 Future<Product?> showProductSearchDialog(BuildContext context) =>
     showDialog<Product>(context: context, builder: (_) => const _ProductSearchDialog());
 
@@ -23,6 +24,7 @@ class _ProductSearchDialogState extends ConsumerState<_ProductSearchDialog> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final results = ref.watch(productListProvider(_query));
+    final canCreate = ref.watch(authControllerProvider).value?.user.role.canManageCatalog ?? false;
     return Dialog(
       insetPadding: const EdgeInsets.all(16),
       child: ConstrainedBox(
@@ -66,7 +68,7 @@ class _ProductSearchDialogState extends ConsumerState<_ProductSearchDialog> {
                         shape: const RoundedRectangleBorder(),
                         leading: ProductAvatar(product: p, size: 36),
                         title: Text(p.name),
-                        subtitle: Text('${p.sku} · ${formatQty(p.stockQty)} on hand'),
+                        subtitle: Text('${p.sku} · ${formatQtyIn(p.stockQty, p.unit)} on hand'),
                         onTap: () => Navigator.of(context).pop(p),
                       );
                     },
@@ -83,6 +85,30 @@ class _ProductSearchDialogState extends ConsumerState<_ProductSearchDialog> {
                 ),
               },
             ),
+            if (canCreate) ...[
+              const Divider(),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: () async {
+                      final navigator = Navigator.of(context);
+                      final digits = RegExp(r'^[0-9]{4,}$').hasMatch(_query);
+                      final added = await showQuickAddDialog(
+                        context,
+                        barcode: digits ? _query : '',
+                        name: digits ? '' : _query,
+                        withCount: false,
+                      );
+                      if (added != null) navigator.pop(added.product);
+                    },
+                    icon: const Icon(Icons.add, size: 18),
+                    label: Text(_query.isEmpty ? 'Add a new product' : 'Not listed? Add “$_query”'),
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
       ),

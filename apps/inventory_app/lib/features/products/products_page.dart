@@ -187,7 +187,7 @@ class _ProductTable extends StatelessWidget {
                   leading: ProductAvatar(product: p),
                   title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis),
                   subtitle: Text(
-                    p.trackStock ? '${p.sku} · ${formatQty(p.stockQty)} in stock' : p.sku,
+                    p.trackStock ? '${p.sku} · ${formatQtyIn(p.stockQty, p.unit)} in stock' : p.sku,
                     style: TextStyle(color: p.trackStock ? stockColor(context, p.stockStatus) ?? muted : muted),
                   ),
                   trailing: Column(
@@ -287,7 +287,7 @@ class _ProductTable extends StatelessWidget {
                 ),
                 Text(percent(marginOf(p)), style: theme.textTheme.bodyMedium?.copyWith(color: muted)),
                 Text(
-                  p.trackStock ? formatQty(p.stockQty) : '—',
+                  p.trackStock ? formatQtyIn(p.stockQty, p.unit) : '—',
                   style: theme.textTheme.titleSmall?.copyWith(
                     color: p.trackStock ? stockColor(context, p.stockStatus) : muted,
                     fontFeatures: const [FontFeature.tabularFigures()],

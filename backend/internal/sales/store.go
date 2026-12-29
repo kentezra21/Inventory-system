@@ -86,9 +86,9 @@ func (s *Store) Create(ctx context.Context, cashierID uuid.UUID, in CreateInput)
 		for _, l := range lines {
 			if _, err := tx.Exec(ctx,
 				`INSERT INTO sale_items (sale_id, product_id, name, qty, unit_price_cents, unit_cost_cents, tax_rate_bp,
-				                         line_total_cents)
-				 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-				saleID, l.ProductID, l.Name, l.Qty, l.UnitPriceCents, l.costCents, l.TaxRateBP, l.LineTotalCents,
+				                         line_total_cents, unit)
+				 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+				saleID, l.ProductID, l.Name, l.Qty, l.UnitPriceCents, l.costCents, l.TaxRateBP, l.LineTotalCents, l.Unit,
 			); err != nil {
 				return err
 			}
@@ -175,13 +175,13 @@ func priceLines(ctx context.Context, tx pgx.Tx, items []ItemInput, offline bool)
 		ids[i] = it.ProductID
 	}
 	rows, err := tx.Query(ctx,
-		`SELECT id, name, price_cents, cost_cents, tax_rate_bp, track_stock, active
+		`SELECT id, name, price_cents, cost_cents, tax_rate_bp, track_stock, active, unit
 		 FROM products WHERE id = ANY($1) AND ($2 OR deleted_at IS NULL)`, ids, offline)
 	if err != nil {
 		return nil, err
 	}
 	type row struct {
-		name               string
+		name, unit         string
 		price, cost        int64
 		tax                int
 		trackStock, active bool
@@ -190,7 +190,7 @@ func priceLines(ctx context.Context, tx pgx.Tx, items []ItemInput, offline bool)
 	for rows.Next() {
 		var id uuid.UUID
 		var r row
-		if err := rows.Scan(&id, &r.name, &r.price, &r.cost, &r.tax, &r.trackStock, &r.active); err != nil {
+		if err := rows.Scan(&id, &r.name, &r.price, &r.cost, &r.tax, &r.trackStock, &r.active, &r.unit); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -226,6 +226,7 @@ func priceLines(ctx context.Context, tx pgx.Tx, items []ItemInput, offline bool)
 				ProductID:      it.ProductID,
 				Name:           r.name,
 				Qty:            it.Qty,
+				Unit:           r.unit,
 				UnitPriceCents: r.price,
 				TaxRateBP:      r.tax,
 				LineTotalCents: int64(math.Round(float64(r.price) * it.Qty)),
@@ -304,14 +305,14 @@ func (s *Store) Get(ctx context.Context, id uuid.UUID) (Sale, error) {
 		return x, err
 	}
 	rows, err := s.pool.Query(ctx,
-		`SELECT product_id, name, qty::float8, unit_price_cents, tax_rate_bp, line_total_cents
+		`SELECT product_id, name, qty::float8, unit, unit_price_cents, tax_rate_bp, line_total_cents
 		 FROM sale_items WHERE sale_id = $1 ORDER BY name`, id)
 	if err != nil {
 		return x, err
 	}
 	if x.Items, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (Item, error) {
 		var it Item
-		return it, r.Scan(&it.ProductID, &it.Name, &it.Qty, &it.UnitPriceCents, &it.TaxRateBP, &it.LineTotalCents)
+		return it, r.Scan(&it.ProductID, &it.Name, &it.Qty, &it.Unit, &it.UnitPriceCents, &it.TaxRateBP, &it.LineTotalCents)
 	}); err != nil {
 		return x, err
 	}

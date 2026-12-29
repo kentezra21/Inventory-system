@@ -303,3 +303,31 @@ func TestCreateSalePublishesEvents(t *testing.T) {
 		t.Fatalf("retry published %v (%v)", rec.events, err)
 	}
 }
+
+// Cable sold by the metre: the line keeps its unit, and its total is the
+// price times a decimal quantity, rounded to the cent like the till does.
+func TestSaleByTheMetre(t *testing.T) {
+	s, pool := newTestStore(t)
+	ctx := context.Background()
+	user := cashier(t, pool)
+	cable := seed(t, pool, 8550, 4000, 0, 100)
+	if _, err := pool.Exec(ctx, `UPDATE products SET unit = 'm' WHERE id = $1`, cable); err != nil {
+		t.Fatal(err)
+	}
+	sale, err := s.Create(ctx, user, input(t, []ItemInput{{ProductID: cable, Qty: 2.35}}, 0,
+		PaymentLine{Method: "cash", AmountCents: 20093}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 85.50 × 2.35 = 200.925, rounded half away from zero to 200.93.
+	if len(sale.Items) != 1 || sale.Items[0].Unit != "m" || sale.Items[0].Qty != 2.35 || sale.TotalCents != 20093 {
+		t.Fatalf("sale %+v, items %+v", sale, sale.Items)
+	}
+	if left := sale.StockAfter[0].Qty; left != 97.65 {
+		t.Fatalf("%v m left, want 97.65", left)
+	}
+	again, err := s.Get(ctx, sale.ID)
+	if err != nil || again.Items[0].Unit != "m" {
+		t.Fatalf("read back: %+v %v", again.Items, err)
+	}
+}

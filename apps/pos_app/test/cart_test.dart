@@ -3,8 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pos_app/features/sale/cart.dart';
 
-Product _product(String id, int priceCents, {int taxBp = 1600}) => Product(
+Product _product(String id, int priceCents, {int taxBp = 1600, String unit = 'pcs'}) => Product(
   id: id,
+  unit: unit,
   sku: 'SKU-$id',
   name: 'Item $id',
   description: '',
@@ -55,5 +56,30 @@ void main() {
     final t = SaleTotals.of(container.read(cartProvider), discountCents: 2370);
     // Same case as the Go test TestCreateSaleDeductsStockAndIsIdempotent.
     expect((t.grossCents, t.totalCents, t.taxCents), (23700, 21330, 2880));
+  });
+
+  test('cable sold by the metre: decimal amounts priced the way the server does', () {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final cart = container.read(cartProvider.notifier);
+    final cable = _product('cable', 8550, unit: 'm');
+
+    cart.add(cable, qty: 2.35);
+    var lines = container.read(cartProvider);
+    expect(lines.single.qty, 2.35);
+    expect(lines.single.lineTotalCents, 20093, reason: '85.50 x 2.35 = 200.925, rounded half up');
+
+    cart.add(cable, qty: 0.5);
+    lines = container.read(cartProvider);
+    expect(lines.single.qty, 2.85, reason: 'the same cable merges into one line');
+
+    cart.setQty('cable', 1.23456);
+    lines = container.read(cartProvider);
+    expect(lines.single.qty, 1.235, reason: 'amounts keep 3 decimals, like the server');
+
+    cart.add(_product('bolt', 500, taxBp: 0));
+    cart.add(_product('bolt', 500, taxBp: 0));
+    lines = container.read(cartProvider);
+    expect(cartItemCount(lines), 3, reason: 'the cable counts once, each bolt counts');
   });
 }
